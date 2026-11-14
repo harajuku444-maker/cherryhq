@@ -47,6 +47,7 @@ const C={
 
 const TABS=[
   {id:"hq",      emoji:"✦",label:"Chela HQ",           color:C.pink,  dark:C.pinkMed, content:"#FFF0F6"},
+  {id:"road",    emoji:"🏁",label:"Road to $300K",      color:C.gold,  dark:C.goldMed, content:"#FDF9EF"},
   {id:"tasks",   emoji:"✔",label:"Tasks for the Doll",  color:C.mint,  dark:C.mintMed, content:"#F0FBF6"},
   {id:"projects",emoji:"◈",label:"Projects",            color:C.lav,   dark:C.lavMed,  content:"#F4F0FF"},
   {id:"money",   emoji:"💸",label:"Money + Invoices",   color:C.peach, dark:C.peachMed,content:"#FFF6F0"},
@@ -59,11 +60,11 @@ const TABS=[
   {id:"content",  emoji:"📲",label:"Content Calendar",   color:C.rose,  dark:C.roseMed, content:"#FFF0F4"},
 ];
 
-const AREAS=["C DOT","Gallery","Store","Content","Life","Design","Personal Brand","Admin"];
+const AREAS=["C DOT","Gallery","Store","Content","Life","Design","Personal Brand","Public Art / Advisory","Newsletter","Admin"];
 const TASK_STATUSES=["Not Started","In Progress","Done","Blocked"];
 const PROJ_STATUSES=["Planning","Active","Paused","Complete","Archived"];
 const INV_STATUSES=["Draft","Sent","Paid","Overdue"];
-const RUNWAY_CATS=["Gallery","Public Art / Advisory","Social Media Content","C DOT.","Personal","Family"];
+const RUNWAY_CATS=["Gallery","Public Art / Advisory","Social Media Content","Newsletter","C DOT.","Personal","Family"];
 const PROJ_TYPES=["Gallery","Public Art","Content","C DOT","Business Dev","Personal","Admin"];
 const COLLECTOR_STATUSES=["Lead","Active","VIP","Past Client","Cold"];
 const COLLECTOR_STATUS_COLORS={"Lead":C.yellow,"Active":C.mint,"VIP":C.pink,"Past Client":C.lav,"Cold":C.lgray};
@@ -304,6 +305,393 @@ const Modal=({open,onClose,title,children,color=C.pinkMed})=>{
   </div>;
 };
 
+// ── CALENDAR LINK HELPERS ─────────────────────────────
+// Accepts the embed link, the whole <iframe> embed code, or a calendar ID (an email address).
+const cleanCalInput=v=>{const m=(v||"").match(/src\s*=\s*["']([^"']+)["']/i);return (m?m[1]:(v||"")).replace(/&amp;/g,"&").trim();};
+const buildCalEmbed=(raw,view)=>{
+  let s=cleanCalInput(raw);
+  if(!s)return{src:"",msg:""};
+  if(!/^https?:\/\//i.test(s)){
+    if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s))s="https://calendar.google.com/calendar/embed?src="+encodeURIComponent(s);
+    else return{src:"",msg:"That doesn't look like a calendar link yet. Paste the embed code from Google Calendar settings."};
+  }
+  let u;try{u=new URL(s);}catch(e){return{src:"",msg:"That link is incomplete. Copy the embed code again from Google Calendar settings."};}
+  if(/\.ics$/i.test(u.pathname)||u.pathname.includes("/ical/"))return{src:"",msg:"That is the iCal address, which only works in calendar apps. Use the Embed code from the same settings page instead."};
+  if(/(^|\.)calendar\.google\.com$/i.test(u.hostname)&&!/\/embed/.test(u.pathname))return{src:"",msg:"That is the link from your browser's address bar. Google does not let that page show inside other sites. Use the Embed code from Google Calendar settings instead."};
+  if(/calendar\.app\.google$/i.test(u.hostname))return{src:"",msg:"That is a sharing or booking link, which can't be shown here. Use the Embed code from Google Calendar settings instead."};
+  const p=u.searchParams;
+  p.set("mode",view);p.set("showTitle","0");p.set("showNav","1");p.set("showDate","1");p.set("showPrint","0");p.set("showTabs","0");p.set("showCalendars","0");p.set("bgcolor","#FDF8F5");
+  if(!p.get("ctz"))p.set("ctz","America/New_York");
+  return{src:u.toString(),msg:""};
+};
+
+// ── ROAD TO $300K ─────────────────────────────────────
+const STREAMS=["Gallery","Personal Brand","C DOT","Newsletter","Social Media"];
+const STREAM_COLORS={"Gallery":C.pinkDeep,"Personal Brand":C.lavDeep,"C DOT":C.goldMed,"Newsletter":C.mintDeep,"Social Media":C.blueDeep};
+const STREAM_HINTS={"Gallery":"Art sales, the fair, placements, space rentals","Personal Brand":"Public art advisory, brand deals, speaking, collecting series","C DOT":"Drops and core items","Newsletter":"Paid members, sponsored issues, digital products","Social Media":"Sponsored content, affiliate links, platform payouts"};
+const ROAD_START="2026-11-14",ROAD_END="2027-12-31";
+const DEFAULT_GOALS={goal:{"Gallery":150000,"Personal Brand":90000,"C DOT":30000,"Newsletter":15000,"Social Media":15000},stretch:{"Gallery":200000,"Personal Brand":200000,"C DOT":55000,"Newsletter":30000,"Social Media":15000}};
+const ROAD_PERIODS=[
+  {label:"Nov 14 – Dec 31, 2026",start:"2026-11-14",end:"2026-12-31",target:15000},
+  {label:"Jan – Mar 2027",start:"2027-01-01",end:"2027-03-31",target:50000},
+  {label:"Apr – Jun 2027",start:"2027-04-01",end:"2027-06-30",target:70000},
+  {label:"Jul – Sep 2027",start:"2027-07-01",end:"2027-09-30",target:70000},
+  {label:"Oct – Dec 2027",start:"2027-10-01",end:"2027-12-31",target:95000},
+];
+const DEAL_TYPES=["Advisory proposal","Brand partnership","Speaking","Art placement","Space rental","Sponsored content","Newsletter sponsor","Other"];
+const DEAL_STREAM={"Advisory proposal":"Personal Brand","Brand partnership":"Personal Brand","Speaking":"Personal Brand","Art placement":"Gallery","Space rental":"Gallery","Sponsored content":"Social Media","Newsletter sponsor":"Newsletter","Other":""};
+const DEAL_STAGES=["Lead","Pitched","In Talks","Verbal Yes","Won","Lost"];
+const DEAL_STAGE_COLORS={"Lead":C.lgray,"Pitched":C.yellow,"In Talks":C.blue,"Verbal Yes":C.lav,"Won":"#B8F0C8","Lost":"#FFBBBB"};
+const NUM_FIELDS=[
+  {k:"paid",l:"Paying members",target:300,note:"Goal 300 by Dec 2027 · stretch 1,000"},
+  {k:"free",l:"Free subscribers",note:"Substack plus site list"},
+  {k:"fromSocial",l:"New subs from social this week",note:"The number social media is really for"},
+  {k:"ytSubs",l:"YouTube subscribers",target:1000,note:"1,000 needed for ad revenue"},
+  {k:"ytHours",l:"YouTube watch hours (12 mo)",target:4000,note:"4,000 needed · confirm the Feb 1, 2027 change in YouTube Studio"},
+  {k:"tiktok",l:"TikTok followers",target:10000,note:"10,000 needed for Creator Rewards"},
+  {k:"ig",l:"Instagram followers",note:"Personal account"},
+];
+const RHYTHM_WEEKLY=[
+  {id:"issue",t:"Published this week's Uncontained issue on my site"},
+  {id:"substack",t:"Posted the opening third on Substack with a link to the full issue"},
+  {id:"cta",t:"Every video this week ended with a reason to subscribe"},
+  {id:"numbers",t:"Logged my Monday numbers"},
+  {id:"deals",t:"Every open deal has a next step and a date"},
+  {id:"income",t:"Logged this week's income with its revenue stream"},
+];
+const RHYTHM_MONTHLY=[
+  {id:"top50",t:"Sent a personal note to my top 50 collectors with one available work each"},
+  {id:"export",t:"Exported my Substack list into my site's email list"},
+  {id:"advisory",t:"At least 4 public art advisory proposals are open"},
+  {id:"rental",t:"Booked at least one space rental"},
+  {id:"preview",t:"Next show: preview with prices goes to my top 25 collectors 10 days before opening"},
+  {id:"review",t:"Compared revenue to the quarterly target"},
+];
+const localISO=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const weekKey=()=>{const d=new Date();d.setDate(d.getDate()-d.getDay());return localISO(d);};
+const monthKey=()=>localISO(new Date()).slice(0,7);
+const fmtK=n=>"$"+Math.round(Number(n)||0).toLocaleString("en-US");
+const sumObj=o=>STREAMS.reduce((s,k)=>s+Number((o||{})[k]||0),0);
+const loadGoals=()=>{const g=store.get("road_goals",null)||{};return{goal:{...DEFAULT_GOALS.goal,...(g.goal||{})},stretch:{...DEFAULT_GOALS.stretch,...(g.stretch||{})}};};
+// Income entries from Money + Invoices that carry a revenue stream and fall inside the plan window
+const roadIncome=money=>(money||[]).filter(e=>e&&e.type==="Income"&&STREAMS.includes(e.stream)&&(e.date||"")>=ROAD_START&&(e.date||"")<=ROAD_END);
+const roadExpected=totalGoal=>{
+  const scale=totalGoal/300000,today=localISO(new Date());let exp=0;
+  ROAD_PERIODS.forEach(p=>{
+    if(today>p.end)exp+=p.target;
+    else if(today>=p.start){const s=new Date(p.start+"T00:00:00"),e=new Date(p.end+"T23:59:59"),n=new Date();exp+=p.target*Math.min(1,Math.max(0,(n-s)/(e-s)));}
+  });
+  return exp*scale;
+};
+const dealOpen=d=>d.stage!=="Won"&&d.stage!=="Lost";
+
+function RoadStrip({goToTab}){
+  const [d,setD]=useState(null);
+  useEffect(()=>{
+    const goals=loadGoals(),inc=roadIncome(store.get("money",[])),deals=store.get("road_pipeline",[]);
+    const total=inc.reduce((s,e)=>s+Number(e.amount||0),0),goal=sumObj(goals.goal),today=localISO(new Date());
+    const open=deals.filter(dealOpen);
+    setD({total,goal,exp:roadExpected(goal),open:open.length,overdue:open.filter(x=>x.nextDate&&x.nextDate<today).length,advisory:open.filter(x=>x.type==="Advisory proposal").length});
+  },[]);
+  if(!d)return null;
+  const diff=d.total-d.exp;
+  return <Card color="#FDF9EF" style={{cursor:"pointer",borderLeft:`5px solid ${C.goldMed}`}}>
+    <div onClick={()=>goToTab("road")}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",flexWrap:"wrap",gap:8,marginBottom:10}}>
+        <SecTitle color={C.goldDeep} style={{marginBottom:0}}>Road to {fmtK(d.goal)}</SecTitle>
+        <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:24,color:C.goldDeep}}>{fmtK(d.total)} <span style={{fontSize:13,fontWeight:700,color:C.gray}}>logged</span></div>
+      </div>
+      <ProgressBar val={d.total} max={d.goal} color={C.goldMed}/>
+      <div style={{display:"flex",gap:16,flexWrap:"wrap",marginTop:10,fontSize:12,color:C.charcoal}}>
+        <span>{diff>=0?`✦ ${fmtK(diff)} ahead of pace`:`${fmtK(-diff)} behind pace`}</span>
+        <span>{d.open} open deal{d.open===1?"":"s"}{d.overdue?` · ${d.overdue} overdue`:""}</span>
+        <span>{d.advisory} of 4 advisory proposals open</span>
+        <span style={{marginLeft:"auto",fontWeight:700,color:C.goldDeep}}>Open →</span>
+      </div>
+    </div>
+  </Card>;
+}
+
+function RoadTab(){
+  const emptyDeal={name:"",type:"Advisory proposal",stream:"Personal Brand",value:"",stage:"Lead",contact:"",nextStep:"",nextDate:"",notes:""};
+  const emptyNum={date:todayStr(),paid:"",free:"",fromSocial:"",ytSubs:"",ytHours:"",tiktok:"",ig:"",note:""};
+  const [section,setSection]=useState("scoreboard");
+  const [money,setMoney]=useState([]);
+  const [goals,setGoals]=useState(DEFAULT_GOALS);
+  const [deals,setDeals]=useState([]);
+  const [nums,setNums]=useState([]);
+  const [rhythm,setRhythm]=useState({w:{},m:{}});
+  const [inited,setInited]=useState(false);
+  const [rModal,setRModal]=useState(false);
+  const [rForm,setRForm]=useState({date:todayStr(),description:"",amount:"",stream:"Gallery"});
+  const [gModal,setGModal]=useState(false);
+  const [gForm,setGForm]=useState(DEFAULT_GOALS);
+  const [dModal,setDModal]=useState(false);
+  const [dForm,setDForm]=useState(emptyDeal);
+  const [nModal,setNModal]=useState(false);
+  const [nForm,setNForm]=useState(emptyNum);
+  const [editId,setEditId]=useState(null);
+  const [showClosed,setShowClosed]=useState(false);
+
+  useEffect(()=>{
+    setMoney(store.get("money",[]));setGoals(loadGoals());setDeals(store.get("road_pipeline",[]));
+    setNums(store.get("road_numbers",[]));const r=store.get("road_rhythm",null)||{};setRhythm({w:r.w||{},m:r.m||{}});setInited(true);
+  },[]);
+  useEffect(()=>{if(inited){store.set("road_goals",goals);}},[goals,inited]);
+  useEffect(()=>{if(inited){store.set("road_pipeline",deals);}},[deals,inited]);
+  useEffect(()=>{if(inited){store.set("road_numbers",nums);}},[nums,inited]);
+  useEffect(()=>{if(inited){store.set("road_rhythm",rhythm);}},[rhythm,inited]);
+
+  const today=localISO(new Date());
+  const inc=roadIncome(money);
+  const total=inc.reduce((s,e)=>s+Number(e.amount||0),0);
+  const byStream=Object.fromEntries(STREAMS.map(s=>[s,inc.filter(e=>e.stream===s).reduce((a,e)=>a+Number(e.amount||0),0)]));
+  const goalTotal=sumObj(goals.goal),stretchTotal=sumObj(goals.stretch);
+  const expected=roadExpected(goalTotal),diff=total-expected,scale=goalTotal/300000;
+  const untagged=(money||[]).filter(e=>e&&e.type==="Income"&&!STREAMS.includes(e.stream)&&(e.date||"")>=ROAD_START).length;
+  const daysLeft=Math.max(0,Math.ceil((new Date(ROAD_END+"T23:59:59")-new Date())/86400000));
+
+  const saveRevenue=()=>{
+    if(!rForm.description.trim()||!rForm.amount||!rForm.stream)return;
+    const entry={id:uid(),date:rForm.date||todayStr(),description:rForm.description,type:"Income",amount:rForm.amount,category:rForm.stream,stream:rForm.stream};
+    const next=[entry,...store.get("money",[])];store.set("money",next);setMoney(next);setRModal(false);
+  };
+  const saveGoals=()=>{const clean=o=>Object.fromEntries(STREAMS.map(s=>[s,Number(o[s])||0]));setGoals({goal:clean(gForm.goal),stretch:clean(gForm.stretch)});setGModal(false);};
+  const saveDeal=()=>{
+    if(!dForm.name.trim())return;
+    if(editId)setDeals(ds=>ds.map(d=>d.id===editId?{...d,...dForm}:d));else setDeals(ds=>[{...dForm,id:uid(),added:todayStr()},...ds]);
+    setDModal(false);setEditId(null);
+  };
+  const delDeal=()=>{setDeals(ds=>ds.filter(d=>d.id!==editId));setDModal(false);setEditId(null);};
+  const saveNum=()=>{
+    if(!nForm.date)return;
+    if(editId)setNums(ns=>ns.map(n=>n.id===editId?{...n,...nForm}:n));else setNums(ns=>[{...nForm,id:uid()},...ns]);
+    setNModal(false);setEditId(null);
+  };
+  const delNum=()=>{setNums(ns=>ns.filter(n=>n.id!==editId));setNModal(false);setEditId(null);};
+  const toggleRhythm=(scope,key,id)=>setRhythm(r=>({...r,[scope]:{...r[scope],[key]:{...((r[scope]||{})[key]||{}),[id]:!(((r[scope]||{})[key]||{})[id])}}}));
+
+  const openDeals=deals.filter(dealOpen).sort((a,b)=>(a.nextDate||"9999").localeCompare(b.nextDate||"9999"));
+  const closedDeals=deals.filter(d=>!dealOpen(d));
+  const openValue=openDeals.reduce((s,d)=>s+Number(d.value||0),0);
+  const wonValue=deals.filter(d=>d.stage==="Won").reduce((s,d)=>s+Number(d.value||0),0);
+  const advisoryOpen=openDeals.filter(d=>d.type==="Advisory proposal").length;
+  const overdue=openDeals.filter(d=>d.nextDate&&d.nextDate<today).length;
+  const noNext=openDeals.filter(d=>!d.nextStep||!d.nextDate).length;
+
+  const sortedNums=nums.slice().sort((a,b)=>(b.date||"").localeCompare(a.date||""));
+  const latest=sortedNums[0],prev=sortedNums[1];
+  const wk=weekKey(),mk=monthKey();
+  const wDone=RHYTHM_WEEKLY.filter(i=>((rhythm.w||{})[wk]||{})[i.id]).length;
+  const mDone=RHYTHM_MONTHLY.filter(i=>((rhythm.m||{})[mk]||{})[i.id]).length;
+
+  const pill=s=><button key={s} onClick={()=>setSection(s)} style={{padding:"7px 16px",borderRadius:20,border:`2px solid ${C.goldMed}`,background:section===s?C.goldMed:"transparent",color:section===s?"#fff":C.goldMed,fontWeight:800,fontSize:12,letterSpacing:"0.06em",cursor:"pointer",fontFamily:"'Barlow Condensed',sans-serif",textTransform:"uppercase"}}>{s}</button>;
+  const big={fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:30,lineHeight:1.05};
+  const grid=min=>({display:"grid",gridTemplateColumns:`repeat(auto-fit,minmax(${min}px,1fr))`,gap:14});
+  const th={fontSize:11,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:C.goldDeep};
+
+  return <div>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
+      <SecTitle color={C.goldDeep} style={{marginBottom:0}}>Road to {fmtK(goalTotal)} 🏁</SecTitle>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{["scoreboard","pipeline","numbers","rhythm"].map(pill)}</div>
+    </div>
+
+    {section==="scoreboard"&&<div style={{display:"flex",flexDirection:"column",gap:18}}>
+      <div style={grid(170)}>
+        <Card color={C.gold} style={{textAlign:"center"}}><Lbl style={{color:C.goldDeep,marginBottom:6}}>Logged so far</Lbl><div style={{...big,color:C.goldDeep}}>{fmtK(total)}</div><div style={{fontSize:11,color:C.goldDeep,marginTop:4}}>of {fmtK(goalTotal)} · stretch {fmtK(stretchTotal)}</div></Card>
+        <Card color={diff>=0?C.mint:C.rose} style={{textAlign:"center"}}><Lbl style={{color:diff>=0?C.mintDeep:C.roseMed,marginBottom:6}}>{diff>=0?"Ahead of pace":"Behind pace"}</Lbl><div style={{...big,color:diff>=0?C.mintDeep:C.roseMed}}>{fmtK(Math.abs(diff))}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>Plan says {fmtK(expected)} by today</div></Card>
+        <Card color={C.lav} style={{textAlign:"center"}}><Lbl style={{color:C.lavDeep,marginBottom:6}}>Still to earn</Lbl><div style={{...big,color:C.lavDeep}}>{fmtK(Math.max(0,goalTotal-total))}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>{daysLeft} days left · ends Dec 31, 2027</div></Card>
+      </div>
+      <Card><ProgressBar val={total} max={goalTotal} color={C.goldMed}/>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:14,alignItems:"center"}}>
+          <Btn color={C.goldMed} sm onClick={()=>{setRForm({date:todayStr(),description:"",amount:"",stream:"Gallery"});setRModal(true);}}>+ Log Revenue</Btn>
+          <Btn outline color={C.goldMed} sm onClick={()=>{setGForm({goal:{...goals.goal},stretch:{...goals.stretch}});setGModal(true);}}>Edit Goals</Btn>
+          <span style={{fontSize:11,color:C.gray}}>Revenue here is every Income entry in Money + Invoices that has a revenue stream, dated Nov 14, 2026 or later.</span>
+        </div>
+        {untagged>0&&<div style={{marginTop:10,fontSize:12,background:C.yellow,borderRadius:8,padding:"8px 12px",color:C.charcoal}}>{untagged} income entr{untagged===1?"y has":"ies have"} no revenue stream yet, so {untagged===1?"it is":"they are"} not counted. Open Money + Invoices, tap the entry, and pick a stream.</div>}
+      </Card>
+
+      <div style={grid(230)}>
+        {STREAMS.map(s=><Card key={s} style={{borderTop:`4px solid ${STREAM_COLORS[s]}`}}>
+          <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:16,textTransform:"uppercase",letterSpacing:"0.06em",color:STREAM_COLORS[s]}}>{s}</div>
+          <div style={{fontSize:11,color:C.gray,marginBottom:10,minHeight:28}}>{STREAM_HINTS[s]}</div>
+          <div style={{...big,fontSize:24,color:C.charcoal}}>{fmtK(byStream[s])} <span style={{fontSize:12,fontWeight:700,color:C.gray}}>/ {fmtK(goals.goal[s])}</span></div>
+          <div style={{margin:"8px 0 4px"}}><ProgressBar val={byStream[s]} max={goals.goal[s]} color={STREAM_COLORS[s]}/></div>
+          <div style={{fontSize:11,color:C.gray}}>Stretch {fmtK(goals.stretch[s])}</div>
+        </Card>)}
+      </div>
+
+      <Card>
+        <SecTitle color={C.goldDeep}>Quarter by quarter</SecTitle>
+        <div style={{overflowX:"auto"}}><div style={{minWidth:520}}>
+          <div style={{display:"grid",gridTemplateColumns:"1.4fr 1fr 1fr 1fr",padding:"8px 12px",background:C.gold,borderRadius:"8px 8px 0 0",...th}}><span>Period</span><span>Target</span><span>Actual</span><span>Running goal</span></div>
+          {ROAD_PERIODS.map((p,i)=>{
+            const actual=inc.filter(e=>e.date>=p.start&&e.date<=p.end).reduce((s,e)=>s+Number(e.amount||0),0);
+            const running=ROAD_PERIODS.slice(0,i+1).reduce((s,x)=>s+x.target,0)*scale;
+            const cur=today>=p.start&&today<=p.end,past=today>p.end,t=p.target*scale;
+            return <div key={p.label} style={{display:"grid",gridTemplateColumns:"1.4fr 1fr 1fr 1fr",padding:"10px 12px",borderBottom:`1px solid ${C.lgray}`,background:cur?"#FFFBEA":C.white,fontSize:13,alignItems:"center"}}>
+              <span style={{fontWeight:cur?700:400}}>{p.label}{cur?" · now":""}</span><span>{fmtK(t)}</span>
+              <span style={{fontWeight:700,color:actual>=t?C.mintDeep:past?C.roseMed:C.charcoal}}>{fmtK(actual)}</span><span style={{color:C.gray}}>{fmtK(running)}</span>
+            </div>;
+          })}
+        </div></div>
+        <div style={{fontSize:11,color:C.gray,marginTop:10}}>Review points: March 31 and June 30, 2027. If you are 20% or more ahead in June, start planning the stretch.</div>
+      </Card>
+    </div>}
+
+    {section==="pipeline"&&<div style={{display:"flex",flexDirection:"column",gap:18}}>
+      <div style={grid(160)}>
+        <Card color={C.blue} style={{textAlign:"center"}}><Lbl style={{color:C.blueDeep,marginBottom:6}}>Open deals</Lbl><div style={{...big,color:C.blueDeep}}>{openDeals.length}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>{fmtK(openValue)} in play</div></Card>
+        <Card color={advisoryOpen>=4?C.mint:C.yellow} style={{textAlign:"center"}}><Lbl style={{color:C.charcoal,marginBottom:6}}>Advisory proposals open</Lbl><div style={{...big,color:advisoryOpen>=4?C.mintDeep:C.yellowMed}}>{advisoryOpen} / 4</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>Keep four open at all times</div></Card>
+        <Card color={overdue||noNext?C.rose:C.mint} style={{textAlign:"center"}}><Lbl style={{color:C.charcoal,marginBottom:6}}>Needs attention</Lbl><div style={{...big,color:overdue||noNext?C.roseMed:C.mintDeep}}>{overdue+noNext}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>{overdue} overdue · {noNext} with no next step</div></Card>
+        <Card color="#E6F9EC" style={{textAlign:"center"}}><Lbl style={{color:C.mintDeep,marginBottom:6}}>Won</Lbl><div style={{...big,color:C.mintDeep}}>{fmtK(wonValue)}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>Log it as revenue when it is paid</div></Card>
+      </div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+        <div style={{fontSize:12,color:C.gray}}>Advisory proposals, brand pitches, speaking inquiries, collector conversations, rentals. Every one gets a next step and a date.</div>
+        <Btn color={C.goldMed} sm onClick={()=>{setDForm(emptyDeal);setEditId(null);setDModal(true);}}>+ Add Deal</Btn>
+      </div>
+      {openDeals.length===0&&<Card style={{textAlign:"center",color:C.gray,fontStyle:"italic",padding:32}}>No open deals yet. Start with every public art lead you have, even the loose ones.</Card>}
+      <div style={grid(280)}>
+        {openDeals.map(d=>{
+          const late=d.nextDate&&d.nextDate<today;
+          return <Card key={d.id} style={{cursor:"pointer",borderLeft:`5px solid ${late?"#E08080":STREAM_COLORS[d.stream]||C.lgray}`}}>
+            <div onClick={()=>{setDForm({...emptyDeal,...d});setEditId(d.id);setDModal(true);}}>
+              <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"flex-start",marginBottom:6}}>
+                <div style={{fontWeight:700,fontSize:15,color:C.charcoal,lineHeight:1.25}}>{d.name}</div>
+                <StatusTag status={d.stage} colors={DEAL_STAGE_COLORS}/>
+              </div>
+              <div style={{fontSize:11,color:C.gray,marginBottom:8}}>{d.type}{d.contact?` · ${d.contact}`:""}</div>
+              <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:20,color:STREAM_COLORS[d.stream]||C.charcoal,marginBottom:8}}>{d.value?fmtK(d.value):"Value TBD"}</div>
+              <div style={{fontSize:12,background:late?"#FFE5E5":d.nextStep&&d.nextDate?"#F6F6F6":C.yellow,borderRadius:8,padding:"7px 10px",color:C.charcoal,lineHeight:1.4}}>
+                {d.nextStep?<span><b>Next:</b> {d.nextStep}</span>:<span><b>No next step yet</b></span>}
+                <div style={{fontSize:11,color:late?"#B03030":C.gray,marginTop:2}}>{d.nextDate?`${late?"Overdue · ":""}${fmtDate(d.nextDate)}`:"No date set"}</div>
+              </div>
+            </div>
+          </Card>;
+        })}
+      </div>
+      {closedDeals.length>0&&<div>
+        <Btn outline sm color={C.gray} onClick={()=>setShowClosed(v=>!v)}>{showClosed?"Hide":"Show"} won and lost ({closedDeals.length})</Btn>
+        {showClosed&&<div style={{marginTop:12,background:C.white,borderRadius:12,border:`1.5px solid rgba(0,0,0,0.07)`,overflow:"hidden"}}>
+          {closedDeals.map(d=><div key={d.id} onClick={()=>{setDForm({...emptyDeal,...d});setEditId(d.id);setDModal(true);}} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"10px 14px",borderBottom:`1px solid ${C.lgray}`,fontSize:13,cursor:"pointer",alignItems:"center",flexWrap:"wrap"}}>
+            <span style={{fontWeight:600}}>{d.name}</span><span style={{color:C.gray,fontSize:12}}>{d.type}</span><span>{d.value?fmtK(d.value):""}</span><StatusTag status={d.stage} colors={DEAL_STAGE_COLORS}/>
+          </div>)}
+        </div>}
+      </div>}
+    </div>}
+
+    {section==="numbers"&&<div style={{display:"flex",flexDirection:"column",gap:18}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+        <div style={{fontSize:12,color:C.gray}}>Monday check, 30 minutes. Fill in what you have and leave the rest blank.{latest?` Last logged ${fmtDate(latest.date)}.`:""}</div>
+        <Btn color={C.goldMed} sm onClick={()=>{setNForm({...emptyNum,date:todayStr()});setEditId(null);setNModal(true);}}>+ Log This Week</Btn>
+      </div>
+      <div style={grid(220)}>
+        {NUM_FIELDS.map(f=>{
+          const v=latest&&latest[f.k]!==""&&latest[f.k]!=null?Number(latest[f.k]):null;
+          const pv=prev&&prev[f.k]!==""&&prev[f.k]!=null?Number(prev[f.k]):null;
+          const dl=v!=null&&pv!=null?v-pv:null;
+          return <Card key={f.k}>
+            <Lbl>{f.l}</Lbl>
+            <div style={{display:"flex",alignItems:"baseline",gap:8}}>
+              <div style={{...big,fontSize:28,color:C.charcoal}}>{v!=null?v.toLocaleString("en-US"):"—"}</div>
+              {dl!=null&&f.k!=="fromSocial"&&<span style={{fontSize:12,fontWeight:700,color:dl>0?C.mintDeep:dl<0?C.roseMed:C.gray}}>{dl>0?"+":""}{dl.toLocaleString("en-US")}</span>}
+            </div>
+            {f.target&&<div style={{margin:"8px 0 4px"}}><ProgressBar val={v||0} max={f.target} color={C.goldMed}/></div>}
+            <div style={{fontSize:11,color:C.gray,marginTop:4,lineHeight:1.4}}>{f.note}</div>
+          </Card>;
+        })}
+      </div>
+      {sortedNums.length>0&&<Card>
+        <SecTitle color={C.goldDeep}>History</SecTitle>
+        <div style={{overflowX:"auto"}}><div style={{minWidth:640}}>
+          <div style={{display:"grid",gridTemplateColumns:"110px repeat(7,1fr)",padding:"8px 10px",background:C.gold,borderRadius:"8px 8px 0 0",...th,fontSize:10}}><span>Week of</span><span>Paid</span><span>Free</span><span>From social</span><span>YT subs</span><span>YT hours</span><span>TikTok</span><span>IG</span></div>
+          {sortedNums.map(n=><div key={n.id} onClick={()=>{setNForm({...emptyNum,...n});setEditId(n.id);setNModal(true);}} style={{display:"grid",gridTemplateColumns:"110px repeat(7,1fr)",padding:"9px 10px",borderBottom:`1px solid ${C.lgray}`,fontSize:13,cursor:"pointer"}}>
+            <span>{fmtDate(n.date)}</span>{NUM_FIELDS.map(f=><span key={f.k}>{n[f.k]!==""&&n[f.k]!=null?Number(n[f.k]).toLocaleString("en-US"):"—"}</span>)}
+          </div>)}
+        </div></div>
+      </Card>}
+    </div>}
+
+    {section==="rhythm"&&<div style={grid(300)}>
+      <Card>
+        <SecTitle color={C.goldDeep} style={{marginBottom:4}}>This week</SecTitle>
+        <div style={{fontSize:11,color:C.gray,marginBottom:12}}>{weekLabel()} · {wDone} of {RHYTHM_WEEKLY.length} done · resets every Sunday</div>
+        {RHYTHM_WEEKLY.map(i=>{const on=!!((rhythm.w||{})[wk]||{})[i.id];return <label key={i.id} style={{display:"flex",gap:8,alignItems:"flex-start",marginBottom:10,cursor:"pointer"}}>
+          <input type="checkbox" checked={on} onChange={()=>toggleRhythm("w",wk,i.id)} style={{marginTop:3,flexShrink:0}}/>
+          <span style={{fontSize:13,lineHeight:1.45,color:on?"#aaa":C.charcoal,textDecoration:on?"line-through":"none"}}>{i.t}</span></label>;})}
+      </Card>
+      <Card>
+        <SecTitle color={C.goldDeep} style={{marginBottom:4}}>This month</SecTitle>
+        <div style={{fontSize:11,color:C.gray,marginBottom:12}}>{new Date().toLocaleDateString("en-US",{month:"long",year:"numeric"})} · {mDone} of {RHYTHM_MONTHLY.length} done · resets on the 1st</div>
+        {RHYTHM_MONTHLY.map(i=>{const on=!!((rhythm.m||{})[mk]||{})[i.id];return <label key={i.id} style={{display:"flex",gap:8,alignItems:"flex-start",marginBottom:10,cursor:"pointer"}}>
+          <input type="checkbox" checked={on} onChange={()=>toggleRhythm("m",mk,i.id)} style={{marginTop:3,flexShrink:0}}/>
+          <span style={{fontSize:13,lineHeight:1.45,color:on?"#aaa":C.charcoal,textDecoration:on?"line-through":"none"}}>{i.t}</span></label>;})}
+      </Card>
+    </div>}
+
+    <Modal open={rModal} onClose={()=>setRModal(false)} title="Log Revenue" color={C.goldMed}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Date</Lbl><Inp type="date" value={rForm.date} onChange={v=>setRForm({...rForm,date:v})}/></div><div><Lbl>Amount ($)</Lbl><Inp type="number" value={rForm.amount} onChange={v=>setRForm({...rForm,amount:v})} placeholder="0.00"/></div></div>
+        <div><Lbl>Revenue stream</Lbl><Sel value={rForm.stream} onChange={v=>setRForm({...rForm,stream:v})} options={STREAMS}/></div>
+        <div><Lbl>What was it for?</Lbl><Inp value={rForm.description} onChange={v=>setRForm({...rForm,description:v})} placeholder="e.g. Picture Day sale, speaking fee"/></div>
+        <div style={{fontSize:11,color:C.gray}}>This also shows up in Money + Invoices as an Income entry, so you only log it once.</div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}><Btn outline color={C.gray} sm onClick={()=>setRModal(false)}>Cancel</Btn><Btn color={C.goldMed} onClick={saveRevenue}>Add</Btn></div>
+      </div>
+    </Modal>
+
+    <Modal open={gModal} onClose={()=>setGModal(false)} title="Edit Goals" color={C.goldMed}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{display:"grid",gridTemplateColumns:"1.2fr 1fr 1fr",gap:10,...th}}><span>Stream</span><span>Goal ($)</span><span>Stretch ($)</span></div>
+        {STREAMS.map(s=><div key={s} style={{display:"grid",gridTemplateColumns:"1.2fr 1fr 1fr",gap:10,alignItems:"center"}}>
+          <span style={{fontSize:13,fontWeight:600}}>{s}</span>
+          <Inp type="number" value={gForm.goal[s]} onChange={v=>setGForm({...gForm,goal:{...gForm.goal,[s]:v}})}/>
+          <Inp type="number" value={gForm.stretch[s]} onChange={v=>setGForm({...gForm,stretch:{...gForm.stretch,[s]:v}})}/>
+        </div>)}
+        <div style={{fontSize:12,color:C.charcoal}}>Total goal {fmtK(sumObj(gForm.goal))} · stretch {fmtK(sumObj(gForm.stretch))}. Quarterly targets scale with the total.</div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}><Btn outline color={C.gray} sm onClick={()=>setGModal(false)}>Cancel</Btn><Btn color={C.goldMed} onClick={saveGoals}>Save</Btn></div>
+      </div>
+    </Modal>
+
+    <Modal open={dModal} onClose={()=>{setDModal(false);setEditId(null);}} title={editId?"Edit Deal":"New Deal"} color={C.goldMed}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <div><Lbl>Who or what</Lbl><Inp value={dForm.name} onChange={v=>setDForm({...dForm,name:v})} placeholder="e.g. Theater public art program"/></div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          <div><Lbl>Type</Lbl><Sel value={dForm.type} onChange={v=>setDForm({...dForm,type:v,stream:DEAL_STREAM[v]||dForm.stream})} options={DEAL_TYPES}/></div>
+          <div><Lbl>Revenue stream</Lbl><Sel value={dForm.stream} onChange={v=>setDForm({...dForm,stream:v})} options={STREAMS}/></div>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          <div><Lbl>Expected value ($)</Lbl><Inp type="number" value={dForm.value} onChange={v=>setDForm({...dForm,value:v})} placeholder="0"/></div>
+          <div><Lbl>Stage</Lbl><Sel value={dForm.stage} onChange={v=>setDForm({...dForm,stage:v})} options={DEAL_STAGES}/></div>
+        </div>
+        <div><Lbl>Contact</Lbl><Inp value={dForm.contact} onChange={v=>setDForm({...dForm,contact:v})} placeholder="Name, company"/></div>
+        <div style={{display:"grid",gridTemplateColumns:"1.6fr 1fr",gap:12}}>
+          <div><Lbl>Next step</Lbl><Inp value={dForm.nextStep} onChange={v=>setDForm({...dForm,nextStep:v})} placeholder="e.g. Send proposal"/></div>
+          <div><Lbl>By when</Lbl><Inp type="date" value={dForm.nextDate} onChange={v=>setDForm({...dForm,nextDate:v})}/></div>
+        </div>
+        <div><Lbl>Notes</Lbl><Txta value={dForm.notes} onChange={v=>setDForm({...dForm,notes:v})} rows={3}/></div>
+        <div style={{display:"flex",gap:10,justifyContent:"space-between",flexWrap:"wrap"}}>
+          <div>{editId&&<Btn outline color="#D06060" sm onClick={delDeal}>Delete</Btn>}</div>
+          <div style={{display:"flex",gap:10}}><Btn outline color={C.gray} sm onClick={()=>{setDModal(false);setEditId(null);}}>Cancel</Btn><Btn color={C.goldMed} onClick={saveDeal}>{editId?"Save":"Add"}</Btn></div>
+        </div>
+      </div>
+    </Modal>
+
+    <Modal open={nModal} onClose={()=>{setNModal(false);setEditId(null);}} title="Monday Numbers" color={C.goldMed}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <div><Lbl>Week of</Lbl><Inp type="date" value={nForm.date} onChange={v=>setNForm({...nForm,date:v})}/></div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          {NUM_FIELDS.map(f=><div key={f.k}><Lbl>{f.l}</Lbl><Inp type="number" value={nForm[f.k]} onChange={v=>setNForm({...nForm,[f.k]:v})} placeholder="—"/></div>)}
+        </div>
+        <div><Lbl>Note</Lbl><Inp value={nForm.note} onChange={v=>setNForm({...nForm,note:v})} placeholder="What moved the numbers this week?"/></div>
+        <div style={{display:"flex",gap:10,justifyContent:"space-between",flexWrap:"wrap"}}>
+          <div>{editId&&<Btn outline color="#D06060" sm onClick={delNum}>Delete</Btn>}</div>
+          <div style={{display:"flex",gap:10}}><Btn outline color={C.gray} sm onClick={()=>{setNModal(false);setEditId(null);}}>Cancel</Btn><Btn color={C.goldMed} onClick={saveNum}>{editId?"Save":"Add"}</Btn></div>
+        </div>
+      </div>
+    </Modal>
+  </div>;
+}
+
 // ── HQ TAB ────────────────────────────────────────────
 function HQTab({tasks,projects,goToTab}){
   const [quote,setQuote]=useState("I am the dream and the builder.");
@@ -322,7 +710,8 @@ function HQTab({tasks,projects,goToTab}){
     setWord(store.get("hq_word",{word:"",meaning:""}));
     setFocus(store.get("hq_focus",["","",""]));
     setRunway(store.get("hq_runway",Object.fromEntries(RUNWAY_CATS.map(c=>[c,[]]))));
-    setCalUrl(store.get("hq_calurl",""));
+    setCalUrl(cleanCalInput(store.get("hq_calurl","")));
+    setCalView(store.get("hq_calview","WEEK"));
     setInited(true);
   },[]);
 
@@ -331,6 +720,7 @@ function HQTab({tasks,projects,goToTab}){
   useEffect(()=>{if(inited){store.set("hq_focus",focus);}},[focus,inited]);
   useEffect(()=>{if(inited){store.set("hq_runway",runway);}},[runway,inited]);
   useEffect(()=>{if(inited){store.set("hq_calurl",calUrl);}},[calUrl,inited]);
+  useEffect(()=>{if(inited){store.set("hq_calview",calView);}},[calView,inited]);
 
   const dueToday=tasks.filter(t=>t.finishBy===todayStr()&&t.status!=="Done");
   const todayAff=getDayAff(DEFAULT_AFFIRMATIONS);
@@ -353,7 +743,7 @@ function HQTab({tasks,projects,goToTab}){
     return `✦ Good morning, Chela! ✦\n\nToday's Focus:\n${f.map((g,i)=>`${i+1}. ${g}`).join("\n")}\n\n${d?`Due Today:\n${d}\n\n`:""}${todayAff}\n\n— CMA. HQ`;
   };
 
-  const embedSrc=calUrl?`${calUrl.includes("?")?calUrl.split("&mode=")[0]:calUrl}&mode=${calView}&showTitle=0&showNav=1&showDate=1&showPrint=0&showTabs=0&showCalendars=0&bgcolor=%23FDF8F5`:"";
+  const {src:embedSrc,msg:calMsg}=buildCalEmbed(calUrl,calView);
 
   return <div style={{display:"flex",flexDirection:"column",gap:24}}>
     {/* Header */}
@@ -363,6 +753,8 @@ function HQTab({tasks,projects,goToTab}){
       <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:42,textTransform:"uppercase",letterSpacing:"-0.01em",color:C.charcoal,lineHeight:0.95}}>Chela HQ.</div>
       <div style={{fontFamily:"'DM Sans',sans-serif",fontSize:13,color:"rgba(0,0,0,0.5)",marginTop:8}}>{dateStr} · {timeStr}</div>
     </div>
+
+    <RoadStrip goToTab={goToTab}/>
 
     {/* Quote + Word */}
     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
@@ -425,13 +817,19 @@ function HQTab({tasks,projects,goToTab}){
       <SecTitle color={C.pinkDeep} style={{marginBottom:12}}>Calendar</SecTitle>
       <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap",alignItems:"center"}}>
         {["DAY","WEEK","MONTH"].map(v=><button key={v} onClick={()=>setCalView(v)} style={{padding:"6px 16px",borderRadius:20,border:`2px solid ${C.pinkMed}`,background:calView===v?C.pinkMed:"transparent",color:calView===v?"#fff":C.pinkMed,fontWeight:800,fontSize:11,letterSpacing:"0.1em",cursor:"pointer",fontFamily:"'Barlow Condensed',sans-serif",textTransform:"uppercase"}}>{v}</button>)}
-        <div style={{flex:1,minWidth:200}}><Inp value={calUrl} onChange={setCalUrl} placeholder="Paste Google Calendar embed URL (src='' value)…" style={{fontSize:11}}/></div>
+        <div style={{flex:1,minWidth:200}}><Inp value={calUrl} onChange={v=>setCalUrl(cleanCalInput(v))} placeholder="Paste the Google Calendar embed code or embed link…" style={{fontSize:11}}/></div>
+        <Btn sm outline color={C.pinkDeep} onClick={()=>window.open("https://calendar.google.com/calendar/u/0/r/"+calView.toLowerCase(),"_blank")}>Open Google Calendar ↗</Btn>
       </div>
-      {embedSrc?<iframe src={embedSrc} style={{width:"100%",height:500,border:"none",borderRadius:10}} title="Google Calendar"/>
+      {calMsg&&<div style={{background:C.yellow,borderRadius:8,padding:"10px 14px",fontSize:12,color:C.charcoal,lineHeight:1.5,marginBottom:12}}>{calMsg}</div>}
+      {embedSrc?<iframe key={embedSrc} src={embedSrc} style={{width:"100%",height:500,border:"none",borderRadius:10}} title="Google Calendar"/>
       :<div style={{background:C.lgray,borderRadius:10,padding:40,textAlign:"center"}}>
         <div style={{fontSize:13,color:C.gray,marginBottom:8}}>To embed your Google Calendar:</div>
-        <div style={{fontSize:12,color:C.gray,lineHeight:1.7,maxWidth:480,margin:"0 auto"}}>Go to <strong>calendar.google.com</strong> → Settings → your calendar → "Integrate Calendar" → Copy the embed code URL (the <code>src=""</code> value) → Paste above.</div>
+        <div style={{fontSize:12,color:C.gray,lineHeight:1.7,maxWidth:480,margin:"0 auto"}}>Go to <strong>calendar.google.com</strong> on a computer → Settings → your calendar → "Integrate calendar" → copy the <strong>Embed code</strong> → paste it above. The link in your browser's address bar will not work.</div>
       </div>}
+      <details style={{marginTop:12}}>
+        <summary style={{fontSize:12,fontWeight:700,color:C.pinkDeep,cursor:"pointer"}}>Calendar blank, asking you to sign in, or missing events?</summary>
+        <div style={{fontSize:12,color:C.charcoal,lineHeight:1.65,marginTop:8,maxWidth:640}}>A private calendar only shows here when the browser lets Google see that you are signed in from inside this box. Safari and iPhone block that by default, so a private calendar often shows up empty there even with the right link. Your options: use the <strong>Open Google Calendar</strong> button above, open Chela HQ in Chrome while signed in to Google, or make a separate calendar public (anyone with its link could see those events, so only do that for a calendar with nothing personal on it).</div>
+      </details>
     </Card>
 
     {/* Briefing */}
@@ -605,7 +1003,7 @@ function MoneyTab(){
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:14,marginBottom:20}}>
         {[{l:"Total Income",v:fmtMoney(totalInc),c:C.mint,tc:C.mintDeep},{l:"Total Expenses",v:fmtMoney(totalExp),c:C.rose,tc:C.roseMed},{l:"Balance",v:fmtMoney(bal),c:bal>=0?C.mint:C.rose,tc:bal>=0?C.mintDeep:C.roseMed}].map(({l,v,c,tc})=><Card key={l} color={c} style={{textAlign:"center"}}><Lbl style={{color:tc,marginBottom:6}}>{l}</Lbl><div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:30,color:tc}}>{v}</div></Card>)}
       </div>
-      <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12}}><Btn color={C.peachMed} sm onClick={()=>{setMForm({date:todayStr(),description:"",type:"Income",amount:"",category:""});setEditId(null);setMModal(true);}}>+ Add Entry</Btn></div>
+      <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12}}><Btn color={C.peachMed} sm onClick={()=>{setMForm({date:todayStr(),description:"",type:"Income",amount:"",category:"",stream:""});setEditId(null);setMModal(true);}}>+ Add Entry</Btn></div>
       <div style={{background:C.white,borderRadius:12,border:`1.5px solid rgba(0,0,0,0.07)`,overflow:"hidden"}}>
         <div style={{display:"grid",gridTemplateColumns:"100px 1fr 110px 110px 40px",background:C.peach,padding:"9px 14px",fontSize:11,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:C.peachMed}}><span>Date</span><span>Description</span><span>Amount</span><span>Type</span><span></span></div>
         {money.length===0&&<div style={{padding:32,textAlign:"center",color:C.gray,fontStyle:"italic"}}>No entries yet. Let's change that. 💸</div>}
@@ -660,6 +1058,7 @@ function MoneyTab(){
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Date</Lbl><Inp type="date" value={mForm.date} onChange={v=>setMForm({...mForm,date:v})}/></div><div><Lbl>Type</Lbl><Sel value={mForm.type} onChange={v=>setMForm({...mForm,type:v})} options={["Income","Expense"]}/></div></div>
         <div><Lbl>Description</Lbl><Inp value={mForm.description} onChange={v=>setMForm({...mForm,description:v})} placeholder="What is this for?"/></div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Amount ($)</Lbl><Inp type="number" value={mForm.amount} onChange={v=>setMForm({...mForm,amount:v})} placeholder="0.00"/></div><div><Lbl>Category</Lbl><Inp value={mForm.category} onChange={v=>setMForm({...mForm,category:v})} placeholder="e.g. Advisory, C DOT"/></div></div>
+        {mForm.type==="Income"&&<div><Lbl>Revenue stream (counts toward Road to $300K)</Lbl><Sel value={mForm.stream||""} onChange={v=>setMForm({...mForm,stream:v})} options={STREAMS}/></div>}
         <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}><Btn outline color={C.gray} sm onClick={()=>setMModal(false)}>Cancel</Btn><Btn color={C.peachMed} onClick={saveMoney}>{editId?"Save":"Add"}</Btn></div>
       </div>
     </Modal>
@@ -1960,6 +2359,7 @@ function App(){
   const renderTab=()=>{
     switch(activeTab){
       case"hq":return<HQTab tasks={tasks} projects={projects} goToTab={setActiveTab}/>;
+      case"road":return<RoadTab/>;
       case"tasks":return<TasksTab tasks={tasks} setTasks={setTasks} projects={projects} goToTab={setActiveTab}/>;
       case"projects":return<ProjectsTab projects={projects} setProjects={setProjects}/>;
       case"money":return<MoneyTab/>;
