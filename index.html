@@ -51,6 +51,7 @@ const TABS=[
   {id:"tasks",   emoji:"✔",label:"Tasks for the Doll",  color:C.mint,  dark:C.mintMed, content:"#F0FBF6"},
   {id:"projects",emoji:"◈",label:"Projects",            color:C.lav,   dark:C.lavMed,  content:"#F4F0FF"},
   {id:"money",   emoji:"💸",label:"Money + Invoices",   color:C.peach, dark:C.peachMed,content:"#FFF6F0"},
+  {id:"inventory",emoji:"🏷",label:"Inventory",          color:C.mint,  dark:C.mintMed, content:"#F0FBF6"},
   {id:"collectors",emoji:"🖼",label:"Collectors",       color:C.teal,  dark:C.tealMed, content:"#EFFBF9"},
   {id:"artists", emoji:"🎨",label:"Artists",            color:C.gold,  dark:C.goldMed, content:"#FDF9EF"},
   {id:"reset",   emoji:"↻",label:"Reset Studio",        color:C.yellow,dark:C.yellowMed,content:"#FFFDF0"},
@@ -71,6 +72,7 @@ const COLLECTOR_STATUS_COLORS={"Lead":C.yellow,"Active":C.mint,"VIP":C.pink,"Pas
 const ARTIST_STATUSES=["Represented","Prospect","Past Collaborator"];
 const ARTIST_STATUS_COLORS={"Represented":C.mint,"Prospect":C.yellow,"Past Collaborator":C.lgray};
 
+const OLD_NEWS="Substack"; // old entries with this label become "Newsletter"
 const STATUS_COLORS={
   "Not Started":C.lgray,"In Progress":C.yellow,"Done":C.mint,"Blocked":"#FFBBBB",
   "Planning":C.lav,"Active":C.mint,"Paused":C.peach,"Complete":"#B8F0C8","Archived":C.lgray,
@@ -94,8 +96,10 @@ const P="chelahq_",META="chelahqmeta_";
 const SUPABASE_URL="https://eyjlrmbnfvdcnbzplisk.supabase.co";
 const SUPABASE_KEY="sb_publishable_2CpQGho0NicBRDkmGIQzKw_oMmstcK-"; // public key; access is locked per-user by row level security
 const tsKey=k=>META+"ts_"+k;
+let lastFullWarn=0;
+const warnFull=()=>{if(Date.now()-lastFullWarn<60000)return;lastFullWarn=Date.now();setTimeout(()=>window.alert("This device is out of storage for Chela HQ, so your last change was not saved. Export a backup, remove a few photos, then try again."),0);};
 const lsGet=k=>{try{return localStorage.getItem(k);}catch{return null;}};
-const lsSet=(k,v)=>{try{localStorage.setItem(k,v);return true;}catch(e){console.error(e);return false;}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v);return true;}catch(e){console.error(e);warnFull();return false;}};
 const appKeys=()=>{const out=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith(P))out.push(k.slice(P.length));}}catch{}return out;};
 
 const store={
@@ -213,7 +217,7 @@ const ago=t=>{if(!t)return"";const s=Math.round((Date.now()-t)/1000);if(s<45)ret
 
 // ── UTILS ─────────────────────────────────────────────
 const uid=()=>Math.random().toString(36).slice(2,9);
-const todayStr=()=>new Date().toISOString().slice(0,10);
+const todayStr=()=>localISO(new Date());
 const fmtDate=d=>{if(!d)return"—";const dt=new Date(d+"T12:00:00");return isNaN(dt)?d:dt.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});};
 const fmtMoney=n=>"$"+Number(n||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 const getPhone=()=>store.get("settings_phone","");
@@ -251,8 +255,8 @@ const Btn=({children,onClick,color=C.pinkMed,sm=false,outline=false,style={}})=>
   <button onClick={onClick} style={{background:outline?"transparent":color,color:outline?color:"#fff",border:`2px solid ${color}`,borderRadius:20,padding:sm?"4px 12px":"8px 20px",fontSize:sm?11:13,fontWeight:800,cursor:"pointer",letterSpacing:"0.05em",textTransform:"uppercase",fontFamily:"'Barlow Condensed',sans-serif",transition:"all 0.15s",whiteSpace:"nowrap",...style}}>{children}</button>
 );
 
-const Card=({children,style={},color=C.white})=>(
-  <div style={{background:color,borderRadius:14,border:`1.5px solid rgba(0,0,0,0.07)`,padding:20,boxShadow:"0 2px 16px rgba(0,0,0,0.05)",...style}}>{children}</div>
+const Card=({children,style={},color=C.white,onClick})=>(
+  <div onClick={onClick} style={{background:color,borderRadius:14,border:`1.5px solid rgba(0,0,0,0.07)`,padding:20,boxShadow:"0 2px 16px rgba(0,0,0,0.05)",...style}}>{children}</div>
 );
 
 const SecTitle=({children,color=C.pinkDeep,icon=true,style={}})=>(
@@ -271,8 +275,8 @@ const Inp=({value,onChange,placeholder,type="text",style={}})=>(
 
 const Sel=({value,onChange,options,style={}})=>(
   <select value={value} onChange={e=>onChange(e.target.value)} style={{border:`1.5px solid rgba(0,0,0,0.1)`,borderRadius:8,padding:"7px 10px",fontSize:13,outline:"none",background:C.white,fontFamily:"inherit",cursor:"pointer",width:"100%",boxSizing:"border-box",...style}}>
-    <option value="">Select…</option>
-    {options.map(o=><option key={o.v||o} value={o.v||o}>{o.l||o}</option>)}
+    {!options.some(o=>o.v==="")&&<option value="">Select…</option>}
+    {options.map(o=>{const v=o.v!==undefined?o.v:o;return <option key={v} value={v}>{o.l||o}</option>;})}
   </select>
 );
 
@@ -294,7 +298,7 @@ const ProgressBar=({val,max,color=C.pinkMed})=>{
 
 const Modal=({open,onClose,title,children,color=C.pinkMed})=>{
   if(!open)return null;
-  return <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",padding:24}} onClick={onClose}>
+  return ReactDOM.createPortal(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",padding:24}} onClick={onClose}>
     <div style={{background:C.white,borderRadius:18,padding:32,width:"100%",maxWidth:560,maxHeight:"85vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.2)"}} onClick={e=>e.stopPropagation()}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:24}}>
         <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:22,textTransform:"uppercase",letterSpacing:"0.05em",color}}>{title}</div>
@@ -302,7 +306,7 @@ const Modal=({open,onClose,title,children,color=C.pinkMed})=>{
       </div>
       {children}
     </div>
-  </div>;
+  </div>,document.body);
 };
 
 // ── CALENDAR LINK HELPERS ─────────────────────────────
@@ -338,13 +342,13 @@ const ROAD_PERIODS=[
   {label:"Jul – Sep 2027",start:"2027-07-01",end:"2027-09-30",target:70000},
   {label:"Oct – Dec 2027",start:"2027-10-01",end:"2027-12-31",target:95000},
 ];
-const DEAL_TYPES=["Advisory proposal","Brand partnership","Speaking","Art placement","Space rental","Sponsored content","Newsletter sponsor","Other"];
+const DEAL_TYPES=["Grant or application","Advisory proposal","Brand partnership","Speaking","Art placement","Space rental","Sponsored content","Newsletter sponsor","Other"];
 const DEAL_STREAM={"Advisory proposal":"Personal Brand","Brand partnership":"Personal Brand","Speaking":"Personal Brand","Art placement":"Gallery","Space rental":"Gallery","Sponsored content":"Social Media","Newsletter sponsor":"Newsletter","Other":""};
 const DEAL_STAGES=["Lead","Pitched","In Talks","Verbal Yes","Won","Lost"];
 const DEAL_STAGE_COLORS={"Lead":C.lgray,"Pitched":C.yellow,"In Talks":C.blue,"Verbal Yes":C.lav,"Won":"#B8F0C8","Lost":"#FFBBBB"};
 const NUM_FIELDS=[
   {k:"paid",l:"Paying members",target:300,note:"Goal 300 by Dec 2027 · stretch 1,000"},
-  {k:"free",l:"Free subscribers",note:"Substack plus site list"},
+  {k:"free",l:"Free subscribers",note:"Free signups on chelamitchellart.com"},
   {k:"fromSocial",l:"New subs from social this week",note:"The number social media is really for"},
   {k:"ytSubs",l:"YouTube subscribers",target:1000,note:"1,000 needed for ad revenue"},
   {k:"ytHours",l:"YouTube watch hours (12 mo)",target:4000,note:"4,000 needed · confirm the Feb 1, 2027 change in YouTube Studio"},
@@ -353,7 +357,6 @@ const NUM_FIELDS=[
 ];
 const RHYTHM_WEEKLY=[
   {id:"issue",t:"Published this week's Uncontained issue on my site"},
-  {id:"substack",t:"Posted the opening third on Substack with a link to the full issue"},
   {id:"cta",t:"Every video this week ended with a reason to subscribe"},
   {id:"numbers",t:"Logged my Monday numbers"},
   {id:"deals",t:"Every open deal has a next step and a date"},
@@ -361,7 +364,6 @@ const RHYTHM_WEEKLY=[
 ];
 const RHYTHM_MONTHLY=[
   {id:"top50",t:"Sent a personal note to my top 50 collectors with one available work each"},
-  {id:"export",t:"Exported my Substack list into my site's email list"},
   {id:"advisory",t:"At least 4 public art advisory proposals are open"},
   {id:"rental",t:"Booked at least one space rental"},
   {id:"preview",t:"Next show: preview with prices goes to my top 25 collectors 10 days before opening"},
@@ -375,6 +377,8 @@ const sumObj=o=>STREAMS.reduce((s,k)=>s+Number((o||{})[k]||0),0);
 const loadGoals=()=>{const g=store.get("road_goals",null)||{};return{goal:{...DEFAULT_GOALS.goal,...(g.goal||{})},stretch:{...DEFAULT_GOALS.stretch,...(g.stretch||{})}};};
 // Income entries from Money + Invoices that carry a revenue stream and fall inside the plan window
 const roadIncome=money=>(money||[]).filter(e=>e&&e.type==="Income"&&STREAMS.includes(e.stream)&&(e.date||"")>=ROAD_START&&(e.date||"")<=ROAD_END);
+const keptOf=e=>Math.max(0,Number(e.amount||0)-Number(e.artistShare||0));
+const grossOf=e=>Number(e.amount||0);
 const roadExpected=totalGoal=>{
   const scale=totalGoal/300000,today=localISO(new Date());let exp=0;
   ROAD_PERIODS.forEach(p=>{
@@ -383,15 +387,17 @@ const roadExpected=totalGoal=>{
   });
   return exp*scale;
 };
+const plusDays=n=>{const d=new Date();d.setDate(d.getDate()+n);return localISO(d);};
 const dealOpen=d=>d.stage!=="Won"&&d.stage!=="Lost";
 
 function RoadStrip({goToTab}){
   const [d,setD]=useState(null);
   useEffect(()=>{
     const goals=loadGoals(),inc=roadIncome(store.get("money",[])),deals=store.get("road_pipeline",[]);
-    const total=inc.reduce((s,e)=>s+Number(e.amount||0),0),goal=sumObj(goals.goal),today=localISO(new Date());
+    const basis=store.get("road_basis","kept"),kept=inc.reduce((s,e)=>s+keptOf(e),0),gross=inc.reduce((s,e)=>s+grossOf(e),0),total=basis==="gross"?gross:kept,goal=sumObj(goals.goal),today=localISO(new Date());
     const open=deals.filter(dealOpen);
-    setD({total,goal,exp:roadExpected(goal),open:open.length,overdue:open.filter(x=>x.nextDate&&x.nextDate<today).length,advisory:open.filter(x=>x.type==="Advisory proposal").length});
+    const owedList=owedToArtists(store.get("inv_sales",[]));
+    setD({total,kept,gross,basis,owed:owedList.reduce((s,x)=>s+Number(x.artistShare||0),0),follow:store.get("collectors",[]).filter(c=>c.nextDate&&c.nextDate<=today).length,deadlines:open.filter(x=>x.deadline&&x.deadline>=today&&x.deadline<=plusDays(14)).length,goal,exp:roadExpected(goal),open:open.length,overdue:open.filter(x=>x.nextDate&&x.nextDate<today).length,advisory:open.filter(x=>x.type==="Advisory proposal").length});
   },[]);
   if(!d)return null;
   const diff=d.total-d.exp;
@@ -399,13 +405,17 @@ function RoadStrip({goToTab}){
     <div onClick={()=>goToTab("road")}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",flexWrap:"wrap",gap:8,marginBottom:10}}>
         <SecTitle color={C.goldDeep} style={{marginBottom:0}}>Road to {fmtK(d.goal)}</SecTitle>
-        <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:24,color:C.goldDeep}}>{fmtK(d.total)} <span style={{fontSize:13,fontWeight:700,color:C.gray}}>logged</span></div>
+        <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:24,color:C.goldDeep}}>{fmtK(d.total)} <span style={{fontSize:13,fontWeight:700,color:C.gray}}>{d.basis==="gross"?"total sales":"you keep"}</span></div>
       </div>
       <ProgressBar val={d.total} max={d.goal} color={C.goldMed}/>
       <div style={{display:"flex",gap:16,flexWrap:"wrap",marginTop:10,fontSize:12,color:C.charcoal}}>
         <span>{diff>=0?`✦ ${fmtK(diff)} ahead of pace`:`${fmtK(-diff)} behind pace`}</span>
         <span>{d.open} open deal{d.open===1?"":"s"}{d.overdue?` · ${d.overdue} overdue`:""}</span>
+        <span>{d.basis==="gross"?`${fmtK(d.kept)} you keep`:`${fmtK(d.gross)} total sales`}</span>
         <span>{d.advisory} of 4 advisory proposals open</span>
+        {d.deadlines>0&&<span style={{fontWeight:700,color:"#B03030"}}>{d.deadlines} deadline{d.deadlines===1?"":"s"} in the next 2 weeks</span>}
+        {d.follow>0&&<span style={{fontWeight:700,color:C.tealDeep}}>{d.follow} collector follow-up{d.follow===1?"":"s"} due</span>}
+        {d.owed>0&&<span style={{fontWeight:700,color:"#B03030"}}>{fmtK(d.owed)} owed to artists</span>}
         <span style={{marginLeft:"auto",fontWeight:700,color:C.goldDeep}}>Open →</span>
       </div>
     </div>
@@ -413,7 +423,10 @@ function RoadStrip({goToTab}){
 }
 
 function RoadTab(){
-  const emptyDeal={name:"",type:"Advisory proposal",stream:"Personal Brand",value:"",stage:"Lead",contact:"",nextStep:"",nextDate:"",notes:""};
+  const emptyDeal={name:"",type:"Advisory proposal",stream:"Personal Brand",value:"",stage:"Lead",contact:"",nextStep:"",nextDate:"",deadline:"",notes:""};
+  const [basis,setBasisState]=useState(()=>store.get("road_basis","kept"));
+  const setBasis=b=>{setBasisState(b);store.set("road_basis",b);};
+  const val=basis==="gross"?grossOf:keptOf;
   const emptyNum={date:todayStr(),paid:"",free:"",fromSocial:"",ytSubs:"",ytHours:"",tiktok:"",ig:"",note:""};
   const [section,setSection]=useState("scoreboard");
   const [money,setMoney]=useState([]);
@@ -444,8 +457,10 @@ function RoadTab(){
 
   const today=localISO(new Date());
   const inc=roadIncome(money);
-  const total=inc.reduce((s,e)=>s+Number(e.amount||0),0);
-  const byStream=Object.fromEntries(STREAMS.map(s=>[s,inc.filter(e=>e.stream===s).reduce((a,e)=>a+Number(e.amount||0),0)]));
+  const total=inc.reduce((s,e)=>s+val(e),0);
+  const grossTotal=inc.reduce((s,e)=>s+grossOf(e),0),keptTotal=inc.reduce((s,e)=>s+keptOf(e),0);
+  const streamSum=(s,f)=>inc.filter(e=>e.stream===s).reduce((a,e)=>a+f(e),0);
+  const byStream=Object.fromEntries(STREAMS.map(s=>[s,streamSum(s,val)]));
   const goalTotal=sumObj(goals.goal),stretchTotal=sumObj(goals.stretch);
   const expected=roadExpected(goalTotal),diff=total-expected,scale=goalTotal/300000;
   const untagged=(money||[]).filter(e=>e&&e.type==="Income"&&!STREAMS.includes(e.stream)&&(e.date||"")>=ROAD_START).length;
@@ -453,7 +468,7 @@ function RoadTab(){
 
   const saveRevenue=()=>{
     if(!rForm.description.trim()||!rForm.amount||!rForm.stream)return;
-    const entry={id:uid(),date:rForm.date||todayStr(),description:rForm.description,type:"Income",amount:rForm.amount,category:rForm.stream,stream:rForm.stream};
+    const entry={id:uid(),date:rForm.date||todayStr(),description:rForm.description,type:"Income",amount:rForm.amount,artistShare:rForm.stream==="Gallery"?rForm.artistShare||"":"",category:rForm.stream,stream:rForm.stream};
     const next=[entry,...store.get("money",[])];store.set("money",next);setMoney(next);setRModal(false);
   };
   const saveGoals=()=>{const clean=o=>Object.fromEntries(STREAMS.map(s=>[s,Number(o[s])||0]));setGoals({goal:clean(gForm.goal),stretch:clean(gForm.stretch)});setGModal(false);};
@@ -498,11 +513,16 @@ function RoadTab(){
 
     {section==="scoreboard"&&<div style={{display:"flex",flexDirection:"column",gap:18}}>
       <div style={grid(170)}>
-        <Card color={C.gold} style={{textAlign:"center"}}><Lbl style={{color:C.goldDeep,marginBottom:6}}>Logged so far</Lbl><div style={{...big,color:C.goldDeep}}>{fmtK(total)}</div><div style={{fontSize:11,color:C.goldDeep,marginTop:4}}>of {fmtK(goalTotal)} · stretch {fmtK(stretchTotal)}</div></Card>
+        <Card color={C.gold} style={{textAlign:"center"}}><Lbl style={{color:C.goldDeep,marginBottom:6}}>{basis==="gross"?"Total sales":"You keep"}</Lbl><div style={{...big,color:C.goldDeep}}>{fmtK(total)}</div><div style={{fontSize:11,color:C.goldDeep,marginTop:4}}>of {fmtK(goalTotal)} · stretch {fmtK(stretchTotal)}</div></Card>
         <Card color={diff>=0?C.mint:C.rose} style={{textAlign:"center"}}><Lbl style={{color:diff>=0?C.mintDeep:C.roseMed,marginBottom:6}}>{diff>=0?"Ahead of pace":"Behind pace"}</Lbl><div style={{...big,color:diff>=0?C.mintDeep:C.roseMed}}>{fmtK(Math.abs(diff))}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>Plan says {fmtK(expected)} by today</div></Card>
         <Card color={C.lav} style={{textAlign:"center"}}><Lbl style={{color:C.lavDeep,marginBottom:6}}>Still to earn</Lbl><div style={{...big,color:C.lavDeep}}>{fmtK(Math.max(0,goalTotal-total))}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>{daysLeft} days left · ends Dec 31, 2027</div></Card>
       </div>
-      <Card><ProgressBar val={total} max={goalTotal} color={C.goldMed}/>
+      <Card>
+        <div style={{display:"flex",gap:"10px 28px",flexWrap:"wrap",alignItems:"center",marginBottom:14}}>
+          {[["Total sales",grossTotal],["Artists' share",grossTotal-keptTotal],["You keep",keptTotal]].map(([l,v])=><div key={l}><Lbl style={{marginBottom:2}}>{l}</Lbl><div style={{...big,fontSize:22}}>{fmtK(v)}</div></div>)}
+          <div style={{marginLeft:"auto"}}><Lbl>Measure the goal by</Lbl><div style={{display:"flex",gap:6}}>{[["kept","What I keep"],["gross","Total sales"]].map(([b,l])=><Btn key={b} sm outline={basis!==b} color={C.goldMed} onClick={()=>setBasis(b)}>{l}</Btn>)}</div></div>
+        </div>
+        <ProgressBar val={total} max={goalTotal} color={C.goldMed}/>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:14,alignItems:"center"}}>
           <Btn color={C.goldMed} sm onClick={()=>{setRForm({date:todayStr(),description:"",amount:"",stream:"Gallery"});setRModal(true);}}>+ Log Revenue</Btn>
           <Btn outline color={C.goldMed} sm onClick={()=>{setGForm({goal:{...goals.goal},stretch:{...goals.stretch}});setGModal(true);}}>Edit Goals</Btn>
@@ -517,16 +537,16 @@ function RoadTab(){
           <div style={{fontSize:11,color:C.gray,marginBottom:10,minHeight:28}}>{STREAM_HINTS[s]}</div>
           <div style={{...big,fontSize:24,color:C.charcoal}}>{fmtK(byStream[s])} <span style={{fontSize:12,fontWeight:700,color:C.gray}}>/ {fmtK(goals.goal[s])}</span></div>
           <div style={{margin:"8px 0 4px"}}><ProgressBar val={byStream[s]} max={goals.goal[s]} color={STREAM_COLORS[s]}/></div>
-          <div style={{fontSize:11,color:C.gray}}>Stretch {fmtK(goals.stretch[s])}</div>
+          <div style={{fontSize:11,color:C.gray}}>Stretch {fmtK(goals.stretch[s])}{streamSum(s,grossOf)!==streamSum(s,keptOf)?` · ${basis==="gross"?`you keep ${fmtK(streamSum(s,keptOf))}`:`total sales ${fmtK(streamSum(s,grossOf))}`}`:""}</div>
         </Card>)}
       </div>
 
       <Card>
         <SecTitle color={C.goldDeep}>Quarter by quarter</SecTitle>
         <div style={{overflowX:"auto"}}><div style={{minWidth:520}}>
-          <div style={{display:"grid",gridTemplateColumns:"1.4fr 1fr 1fr 1fr",padding:"8px 12px",background:C.gold,borderRadius:"8px 8px 0 0",...th}}><span>Period</span><span>Target</span><span>Actual</span><span>Running goal</span></div>
+          <div style={{display:"grid",gridTemplateColumns:"1.4fr 1fr 1fr 1fr",padding:"8px 12px",background:C.gold,borderRadius:"8px 8px 0 0",...th}}><span>Period</span><span>Target</span><span>{basis==="gross"?"Total sales":"You keep"}</span><span>Running goal</span></div>
           {ROAD_PERIODS.map((p,i)=>{
-            const actual=inc.filter(e=>e.date>=p.start&&e.date<=p.end).reduce((s,e)=>s+Number(e.amount||0),0);
+            const actual=inc.filter(e=>e.date>=p.start&&e.date<=p.end).reduce((s,e)=>s+val(e),0);
             const running=ROAD_PERIODS.slice(0,i+1).reduce((s,x)=>s+x.target,0)*scale;
             const cur=today>=p.start&&today<=p.end,past=today>p.end,t=p.target*scale;
             return <div key={p.label} style={{display:"grid",gridTemplateColumns:"1.4fr 1fr 1fr 1fr",padding:"10px 12px",borderBottom:`1px solid ${C.lgray}`,background:cur?"#FFFBEA":C.white,fontSize:13,alignItems:"center"}}>
@@ -547,7 +567,7 @@ function RoadTab(){
         <Card color="#E6F9EC" style={{textAlign:"center"}}><Lbl style={{color:C.mintDeep,marginBottom:6}}>Won</Lbl><div style={{...big,color:C.mintDeep}}>{fmtK(wonValue)}</div><div style={{fontSize:11,color:C.charcoal,marginTop:4}}>Log it as revenue when it is paid</div></Card>
       </div>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
-        <div style={{fontSize:12,color:C.gray}}>Advisory proposals, brand pitches, speaking inquiries, collector conversations, rentals. Every one gets a next step and a date.</div>
+        <div style={{fontSize:12,color:C.gray}}>Advisory proposals, grants and applications, brand pitches, speaking inquiries, collector conversations, rentals. Every one gets a next step and a date.</div>
         <Btn color={C.goldMed} sm onClick={()=>{setDForm(emptyDeal);setEditId(null);setDModal(true);}}>+ Add Deal</Btn>
       </div>
       {openDeals.length===0&&<Card style={{textAlign:"center",color:C.gray,fontStyle:"italic",padding:32}}>No open deals yet. Start with every public art lead you have, even the loose ones.</Card>}
@@ -566,6 +586,7 @@ function RoadTab(){
                 {d.nextStep?<span><b>Next:</b> {d.nextStep}</span>:<span><b>No next step yet</b></span>}
                 <div style={{fontSize:11,color:late?"#B03030":C.gray,marginTop:2}}>{d.nextDate?`${late?"Overdue · ":""}${fmtDate(d.nextDate)}`:"No date set"}</div>
               </div>
+              {d.deadline&&<div style={{fontSize:12,fontWeight:700,marginTop:8,color:d.deadline<=plusDays(14)?"#B03030":C.charcoal}}>{d.deadline<today?"Deadline passed":"Deadline"} {fmtDate(d.deadline)}</div>}
             </div>
           </Card>;
         })}
@@ -633,6 +654,7 @@ function RoadTab(){
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Date</Lbl><Inp type="date" value={rForm.date} onChange={v=>setRForm({...rForm,date:v})}/></div><div><Lbl>Amount ($)</Lbl><Inp type="number" value={rForm.amount} onChange={v=>setRForm({...rForm,amount:v})} placeholder="0.00"/></div></div>
         <div><Lbl>Revenue stream</Lbl><Sel value={rForm.stream} onChange={v=>setRForm({...rForm,stream:v})} options={STREAMS}/></div>
+        {rForm.stream==="Gallery"&&<div><Lbl>Artist's share ($), if any</Lbl><Inp type="number" value={rForm.artistShare||""} onChange={v=>setRForm({...rForm,artistShare:v})} placeholder="0.00"/><div style={{fontSize:11,color:C.gray,marginTop:4}}>Selling a work? Use Inventory instead. It logs the income and tracks the artist's payout.</div></div>}
         <div><Lbl>What was it for?</Lbl><Inp value={rForm.description} onChange={v=>setRForm({...rForm,description:v})} placeholder="e.g. Picture Day sale, speaking fee"/></div>
         <div style={{fontSize:11,color:C.gray}}>This also shows up in Money + Invoices as an Income entry, so you only log it once.</div>
         <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}><Btn outline color={C.gray} sm onClick={()=>setRModal(false)}>Cancel</Btn><Btn color={C.goldMed} onClick={saveRevenue}>Add</Btn></div>
@@ -656,13 +678,14 @@ function RoadTab(){
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
         <div><Lbl>Who or what</Lbl><Inp value={dForm.name} onChange={v=>setDForm({...dForm,name:v})} placeholder="e.g. Theater public art program"/></div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          <div><Lbl>Type</Lbl><Sel value={dForm.type} onChange={v=>setDForm({...dForm,type:v,stream:DEAL_STREAM[v]||dForm.stream})} options={DEAL_TYPES}/></div>
+          <div><Lbl>Type</Lbl><Sel value={dForm.type} onChange={v=>setDForm({...dForm,type:v,stream:v==="Grant or application"?"":DEAL_STREAM[v]||dForm.stream})} options={DEAL_TYPES}/></div>
           <div><Lbl>Revenue stream</Lbl><Sel value={dForm.stream} onChange={v=>setDForm({...dForm,stream:v})} options={STREAMS}/></div>
         </div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
           <div><Lbl>Expected value ($)</Lbl><Inp type="number" value={dForm.value} onChange={v=>setDForm({...dForm,value:v})} placeholder="0"/></div>
           <div><Lbl>Stage</Lbl><Sel value={dForm.stage} onChange={v=>setDForm({...dForm,stage:v})} options={DEAL_STAGES}/></div>
         </div>
+        {(dForm.type==="Grant or application"||dForm.deadline)&&<div><Lbl>Application deadline</Lbl><Inp type="date" value={dForm.deadline||""} onChange={v=>setDForm({...dForm,deadline:v})}/></div>}
         <div><Lbl>Contact</Lbl><Inp value={dForm.contact} onChange={v=>setDForm({...dForm,contact:v})} placeholder="Name, company"/></div>
         <div style={{display:"grid",gridTemplateColumns:"1.6fr 1fr",gap:12}}>
           <div><Lbl>Next step</Lbl><Inp value={dForm.nextStep} onChange={v=>setDForm({...dForm,nextStep:v})} placeholder="e.g. Send proposal"/></div>
@@ -987,9 +1010,20 @@ function MoneyTab(){
   const totalExp=money.filter(e=>e.type==="Expense").reduce((s,e)=>s+Number(e.amount||0),0);
   const bal=totalInc-totalExp;
 
-  const saveMoney=()=>{if(!mForm.description||!mForm.amount)return;if(editId)setMoney(m=>m.map(e=>e.id===editId?{...e,...mForm}:e));else setMoney(m=>[{...mForm,id:uid()},...m]);setMModal(false);setEditId(null);};
+  const linked=!!(editId&&(mForm.saleId||mForm.invoiceId));
+  const saveMoney=()=>{if(linked||!mForm.description||!mForm.amount)return;if(editId)setMoney(m=>m.map(e=>e.id===editId?{...e,...mForm}:e));else setMoney(m=>[{...mForm,id:uid()},...m]);setMModal(false);setEditId(null);};
   const saveSavings=()=>{if(!sForm.name)return;if(editId)setSavings(s=>s.map(g=>g.id===editId?{...g,...sForm}:g));else setSavings(s=>[...s,{...sForm,id:uid()}]);setSModal(false);setEditId(null);};
-  const saveInvoice=()=>{if(!iForm.client||!iForm.amount)return;if(editId)setInvoices(v=>v.map(i=>i.id===editId?{...i,...iForm}:i));else setInvoices(v=>[...v,{...iForm,id:uid(),created:todayStr()}]);setIModal(false);setEditId(null);};
+  const saveInvoice=()=>{
+    if(!iForm.client||!iForm.amount)return;
+    const logs=iForm.status==="Paid"&&!!iForm.logIncome;
+    if(logs&&!iForm.stream)return;
+    const rec={...iForm,id:editId||uid(),logIncome:logs,created:iForm.created||todayStr()};
+    if(editId)setInvoices(v=>v.map(i=>i.id===editId?{...i,...rec}:i));else setInvoices(v=>[...v,rec]);
+    setMoney(m=>{const rest=m.filter(e=>e.invoiceId!==rec.id);return logs?[{id:rec.id+"_inv",invoiceId:rec.id,date:rec.paidDate||todayStr(),type:"Income",description:`Invoice: ${rec.client}${rec.description?`, ${rec.description}`:""}`,amount:rec.amount,category:"Invoice",stream:rec.stream},...rest]:rest;});
+    setIModal(false);setEditId(null);
+  };
+  // Deleting an invoice keeps its income as a regular entry
+  const delInvoice=id=>{setInvoices(v=>v.filter(x=>x.id!==id));setMoney(m=>m.map(e=>{if(e.invoiceId!==id)return e;const {invoiceId,...rest}=e;return rest;}));};
 
   return <div>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
@@ -1003,16 +1037,16 @@ function MoneyTab(){
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:14,marginBottom:20}}>
         {[{l:"Total Income",v:fmtMoney(totalInc),c:C.mint,tc:C.mintDeep},{l:"Total Expenses",v:fmtMoney(totalExp),c:C.rose,tc:C.roseMed},{l:"Balance",v:fmtMoney(bal),c:bal>=0?C.mint:C.rose,tc:bal>=0?C.mintDeep:C.roseMed}].map(({l,v,c,tc})=><Card key={l} color={c} style={{textAlign:"center"}}><Lbl style={{color:tc,marginBottom:6}}>{l}</Lbl><div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:30,color:tc}}>{v}</div></Card>)}
       </div>
-      <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12}}><Btn color={C.peachMed} sm onClick={()=>{setMForm({date:todayStr(),description:"",type:"Income",amount:"",category:"",stream:""});setEditId(null);setMModal(true);}}>+ Add Entry</Btn></div>
+      <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12}}><Btn color={C.peachMed} sm onClick={()=>{setMForm({date:todayStr(),description:"",type:"Income",amount:"",category:"",stream:"",artistShare:""});setEditId(null);setMModal(true);}}>+ Add Entry</Btn></div>
       <div style={{background:C.white,borderRadius:12,border:`1.5px solid rgba(0,0,0,0.07)`,overflow:"hidden"}}>
         <div style={{display:"grid",gridTemplateColumns:"100px 1fr 110px 110px 40px",background:C.peach,padding:"9px 14px",fontSize:11,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:C.peachMed}}><span>Date</span><span>Description</span><span>Amount</span><span>Type</span><span></span></div>
         {money.length===0&&<div style={{padding:32,textAlign:"center",color:C.gray,fontStyle:"italic"}}>No entries yet. Let's change that. 💸</div>}
         {money.slice().sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map((e,i)=><div key={e.id} style={{display:"grid",gridTemplateColumns:"100px 1fr 110px 110px 40px",padding:"10px 14px",borderBottom:`1px solid ${C.lgray}`,background:i%2===0?C.white:"#FFFAF8",alignItems:"center",cursor:"pointer"}} onClick={()=>{setMForm({...e});setEditId(e.id);setMModal(true);}}>
           <span style={{fontSize:12,color:C.gray}}>{fmtDate(e.date)}</span>
-          <span style={{fontSize:13,color:C.charcoal,fontWeight:500}}>{e.description}</span>
+          <span style={{fontSize:13,color:C.charcoal,fontWeight:500}}>{e.description}{e.type==="Income"&&Number(e.artistShare)>0&&<span style={{display:"block",fontSize:11,color:C.gray}}>You keep {fmtMoney(keptOf(e))}</span>}</span>
           <span style={{fontSize:13,fontWeight:700,color:e.type==="Income"?C.mintDeep:C.roseMed}}>{e.type==="Income"?"+":"-"}{fmtMoney(e.amount)}</span>
           <StatusTag status={e.type}/>
-          <button onClick={ev=>{ev.stopPropagation();setMoney(m=>m.filter(x=>x.id!==e.id));}} style={{background:"none",border:"none",cursor:"pointer",color:"#ddd",fontSize:16}}>×</button>
+          {e.saleId||e.invoiceId?<span/>:<button onClick={ev=>{ev.stopPropagation();setMoney(m=>m.filter(x=>x.id!==e.id));}} style={{background:"none",border:"none",cursor:"pointer",color:"#ddd",fontSize:16}}>×</button>}
         </div>)}
       </div>
     </div>}
@@ -1044,23 +1078,25 @@ function MoneyTab(){
           <span style={{fontSize:13,fontWeight:700,color:C.peachMed}}>{fmtMoney(inv.amount)}</span>
           <span style={{fontSize:12,color:inv.dueDate&&inv.dueDate<todayStr()&&inv.status!=="Paid"?"#E05050":C.gray}}>{fmtDate(inv.dueDate)}</span>
           <StatusTag status={inv.status}/>
-          <button onClick={e=>{e.stopPropagation();setInvoices(v=>v.filter(x=>x.id!==inv.id));}} style={{background:"none",border:"none",cursor:"pointer",color:"#ddd",fontSize:16}}>×</button>
+          <button onClick={e=>{e.stopPropagation();delInvoice(inv.id);}} style={{background:"none",border:"none",cursor:"pointer",color:"#ddd",fontSize:16}}>×</button>
         </div>)}
       </div>
       <div style={{display:"flex",gap:16,marginTop:14,flexWrap:"wrap"}}>
-        <span style={{fontSize:13,color:C.gray}}>Outstanding: <strong style={{color:C.charcoal}}>{fmtMoney(invoices.filter(i=>i.status==="Sent"||i.status==="Draft").reduce((s,i)=>s+Number(i.amount||0),0))}</strong></span>
+        <span style={{fontSize:13,color:C.gray}}>Outstanding: <strong style={{color:C.charcoal}}>{fmtMoney(invoices.filter(i=>i.status!=="Paid").reduce((s,i)=>s+Number(i.amount||0),0))}</strong></span>
         <span style={{fontSize:13,color:C.gray}}>Paid: <strong style={{color:C.mintDeep}}>{fmtMoney(invoices.filter(i=>i.status==="Paid").reduce((s,i)=>s+Number(i.amount||0),0))}</strong></span>
       </div>
     </div>}
 
     <Modal open={mModal} onClose={()=>setMModal(false)} title="Money Entry" color={C.peachMed}>
-      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      {linked?<div style={{fontSize:14,lineHeight:1.6}}><b>{mForm.description}</b><br/>{fmtDate(mForm.date)} · {fmtMoney(mForm.amount)}<div style={{background:C.yellow,borderRadius:8,padding:"10px 12px",fontSize:13,margin:"14px 0"}}>{mForm.saleId?"This came from a sale. To change it, open Inventory, then Sales + Payouts.":"This came from a paid invoice. To change it, open the invoice."}</div><Btn outline sm color={C.gray} onClick={()=>{setMModal(false);setEditId(null);}}>Close</Btn></div>
+      :<div style={{display:"flex",flexDirection:"column",gap:14}}>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Date</Lbl><Inp type="date" value={mForm.date} onChange={v=>setMForm({...mForm,date:v})}/></div><div><Lbl>Type</Lbl><Sel value={mForm.type} onChange={v=>setMForm({...mForm,type:v})} options={["Income","Expense"]}/></div></div>
         <div><Lbl>Description</Lbl><Inp value={mForm.description} onChange={v=>setMForm({...mForm,description:v})} placeholder="What is this for?"/></div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Amount ($)</Lbl><Inp type="number" value={mForm.amount} onChange={v=>setMForm({...mForm,amount:v})} placeholder="0.00"/></div><div><Lbl>Category</Lbl><Inp value={mForm.category} onChange={v=>setMForm({...mForm,category:v})} placeholder="e.g. Advisory, C DOT"/></div></div>
         {mForm.type==="Income"&&<div><Lbl>Revenue stream (counts toward Road to $300K)</Lbl><Sel value={mForm.stream||""} onChange={v=>setMForm({...mForm,stream:v})} options={STREAMS}/></div>}
+        {mForm.type==="Income"&&mForm.stream==="Gallery"&&<div><Lbl>Artist's share ($), if any</Lbl><Inp type="number" value={mForm.artistShare||""} onChange={v=>setMForm({...mForm,artistShare:v})} placeholder="0.00"/></div>}
         <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}><Btn outline color={C.gray} sm onClick={()=>setMModal(false)}>Cancel</Btn><Btn color={C.peachMed} onClick={saveMoney}>{editId?"Save":"Add"}</Btn></div>
-      </div>
+      </div>}
     </Modal>
     <Modal open={sModal} onClose={()=>setSModal(false)} title="Savings Goal" color={C.peachMed}>
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
@@ -1074,7 +1110,12 @@ function MoneyTab(){
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Client</Lbl><Inp value={iForm.client} onChange={v=>setIForm({...iForm,client:v})} placeholder="Client name"/></div><div><Lbl>Amount ($)</Lbl><Inp type="number" value={iForm.amount} onChange={v=>setIForm({...iForm,amount:v})}/></div></div>
         <div><Lbl>Description / Services</Lbl><Inp value={iForm.description} onChange={v=>setIForm({...iForm,description:v})} placeholder="What are you invoicing for?"/></div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Due Date</Lbl><Inp type="date" value={iForm.dueDate} onChange={v=>setIForm({...iForm,dueDate:v})}/></div><div><Lbl>Status</Lbl><Sel value={iForm.status} onChange={v=>setIForm({...iForm,status:v})} options={INV_STATUSES}/></div></div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Due Date</Lbl><Inp type="date" value={iForm.dueDate} onChange={v=>setIForm({...iForm,dueDate:v})}/></div><div><Lbl>Status</Lbl><Sel value={iForm.status} onChange={v=>setIForm({...iForm,status:v||"Draft",...(v==="Paid"&&iForm.status!=="Paid"?{logIncome:true,paidDate:todayStr()}:{})})} options={INV_STATUSES}/></div></div>
+        {iForm.status==="Paid"&&<div style={{background:"#FFF6F0",borderRadius:10,padding:12}}>
+          <label style={{display:"flex",gap:8,fontSize:13,fontWeight:700,cursor:"pointer"}}><input type="checkbox" checked={!!iForm.logIncome} onChange={e=>setIForm({...iForm,logIncome:e.target.checked})}/>Add this to my income</label>
+          <div style={{fontSize:11,color:C.gray,margin:"4px 0 10px"}}>Turn this off if you already logged it, or if it's an art sale recorded in Inventory.</div>
+          {iForm.logIncome&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><div><Lbl>Revenue stream</Lbl><Sel value={iForm.stream||""} onChange={v=>setIForm({...iForm,stream:v})} options={STREAMS}/>{!iForm.stream&&<div style={{fontSize:11,color:"#B03030",fontWeight:700,marginTop:4}}>Pick a stream to save.</div>}</div><div><Lbl>Paid on</Lbl><Inp type="date" value={iForm.paidDate||""} onChange={v=>setIForm({...iForm,paidDate:v})}/></div></div>}
+        </div>}
         <div><Lbl>Notes</Lbl><Txta value={iForm.notes} onChange={v=>setIForm({...iForm,notes:v})} rows={2}/></div>
         <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}><Btn outline color={C.gray} sm onClick={()=>setIModal(false)}>Cancel</Btn><Btn color={C.peachMed} onClick={saveInvoice}>{editId?"Save":"Create"}</Btn></div>
       </div>
@@ -1082,9 +1123,244 @@ function MoneyTab(){
   </div>;
 }
 
+// ── INVENTORY TAB (artworks, sales + artist payouts, C DOT stock) ──
+const ART_STATUSES=["Available","On Hold","Sold","Returned to Artist"];
+const ART_STATUS_COLORS={"Available":C.mint,"On Hold":C.yellow,"Sold":C.pink,"Returned to Artist":C.lgray};
+const STOCK_SIZES=["XS","S","M","L","XL","2XL","3XL","One Size"];
+const stockQty=it=>STOCK_SIZES.reduce((s,z)=>s+Number((it.sizes||{})[z]||0),0);
+// A sale writes its own Money entries: income once the collector pays, an expense once the artist is paid.
+const syncSaleMoney=(s,remove)=>{
+  const next=store.get("money",[]).filter(e=>e.saleId!==s.id);
+  if(!remove){
+    const label=`${s.title}${s.artist?` by ${s.artist}`:""}`;
+    if(s.paidDate)next.unshift({id:s.id+"_in",saleId:s.id,date:s.paidDate,type:"Income",description:`Art sale: ${label}`,amount:s.price,artistShare:s.artistShare||0,category:"Art sale",stream:"Gallery"});
+    if(s.artistPaidDate&&Number(s.artistShare)>0)next.unshift({id:s.id+"_out",saleId:s.id,date:s.artistPaidDate,type:"Expense",description:`Artist payout: ${label}`,amount:s.artistShare,category:"Artist payout"});
+  }
+  store.set("money",next);
+};
+const owedToArtists=sales=>(sales||[]).filter(s=>s.paidDate&&!s.artistPaidDate&&Number(s.artistShare)>0);
+
+function InventoryTab(){
+  const emptyArt={title:"",artist:"",photo:"",medium:"",dimensions:"",year:"",price:"",artistPct:"50",status:"Available",location:"",offered:[],notes:""};
+  const emptySale={artworkId:"",title:"",artist:"",collectorId:"",buyer:"",date:todayStr(),price:"",artistPct:"50",artistShare:"",paidDate:"",artistPaidDate:"",notes:""};
+  const emptyStock={name:"",photo:"",price:"150",cost:"",sizes:{},notes:""};
+  const [section,setSection]=useState("artworks");
+  const [arts,setArts]=useState([]);
+  const [sales,setSales]=useState([]);
+  const [stock,setStock]=useState([]);
+  const [collectors,setCollectors]=useState([]);
+  const [artistNames,setArtistNames]=useState([]);
+  const [inited,setInited]=useState(false);
+  const [search,setSearch]=useState("");
+  const [filter,setFilter]=useState("");
+  const [modal,setModal]=useState("");
+  const [editId,setEditId]=useState(null);
+  const [aForm,setAForm]=useState(emptyArt);
+  const [sForm,setSForm]=useState(emptySale);
+  const [kForm,setKForm]=useState(emptyStock);
+  const [cForm,setCForm]=useState({itemId:"",size:"",qty:"1",amount:"",date:todayStr()});
+  const [offerTo,setOfferTo]=useState("");
+  const [uploading,setUploading]=useState(false);
+  const [err,setErr]=useState("");
+
+  useEffect(()=>{
+    setArts(store.get("inv_artworks",[]));setSales(store.get("inv_sales",[]));setStock(store.get("inv_cdot",[]));
+    setCollectors(store.get("collectors",[]));setArtistNames(store.get("artists",[]).map(a=>a.name).filter(Boolean));setInited(true);
+  },[]);
+  useEffect(()=>{if(inited){store.set("inv_artworks",arts);}},[arts,inited]);
+  useEffect(()=>{if(inited){store.set("inv_sales",sales);}},[sales,inited]);
+  useEffect(()=>{if(inited){store.set("inv_cdot",stock);}},[stock,inited]);
+
+  const close=()=>{setModal("");setEditId(null);setErr("");setOfferTo("");};
+  const cName=id=>(collectors.find(c=>c.id===id)||{}).name||"";
+  const collectorOpts=collectors.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||"")).map(c=>({v:c.id,l:c.name}));
+  const n=v=>Number(v)||0;
+
+  const openArt=a=>{setAForm({...emptyArt,...(a||{})});setEditId(a?a.id:null);setErr("");setModal("art");};
+  const saveArt=()=>{
+    if(!aForm.title.trim())return setErr("Add a title first.");
+    const old=editId&&arts.find(a=>a.id===editId);
+    const fresh=(aForm.offered||[]).filter(o=>!((old&&old.offered)||[]).some(x=>x.collectorId===o.collectorId&&x.date===o.date));
+    if(fresh.length){
+      const cs=store.get("collectors",[]).map(c=>{const o=fresh.find(x=>x.collectorId===c.id);return o&&(!c.lastContact||o.date>c.lastContact)?{...c,lastContact:o.date}:c;});
+      store.set("collectors",cs);setCollectors(cs);
+    }
+    if(editId)setArts(as=>as.map(a=>a.id===editId?{...a,...aForm}:a));else setArts(as=>[{...aForm,id:uid(),added:todayStr()},...as]);
+    close();
+  };
+  const delArt=()=>{if(!window.confirm("Delete this artwork? Any sale you recorded for it stays in Sales."))return;setArts(as=>as.filter(a=>a.id!==editId));close();};
+  const addOffer=id=>{setOfferTo("");if(!id||(aForm.offered||[]).some(o=>o.collectorId===id))return;setAForm(f=>({...f,offered:[...(f.offered||[]),{collectorId:id,name:cName(id),date:todayStr()}]}));};
+
+  const share=(price,pct)=>pct===""||price===""?"":String(Math.round(n(price)*n(pct))/100);
+  const openSale=(s,art)=>{
+    if(s)setSForm({...emptySale,...s});
+    else if(art)setSForm({...emptySale,artworkId:art.id,title:art.title,artist:art.artist,price:art.price,artistPct:art.artistPct,artistShare:share(art.price,art.artistPct)});
+    else setSForm(emptySale);
+    setEditId(s?s.id:null);setErr("");setModal("sale");
+  };
+  const saveSale=()=>{
+    if(!sForm.title.trim())return setErr("Add the title of the work.");
+    if(!n(sForm.price))return setErr("Add the sale price.");
+    if(n(sForm.artistShare)>n(sForm.price))return setErr("The artist's share is more than the sale price.");
+    const rec={...sForm,id:editId||uid(),artistShare:sForm.artistShare===""?"0":sForm.artistShare};
+    if(editId)setSales(ss=>ss.map(s=>s.id===editId?rec:s));else setSales(ss=>[rec,...ss]);
+    if(rec.artworkId&&!editId)setArts(as=>as.map(a=>a.id===rec.artworkId?{...a,status:"Sold"}:a));
+    syncSaleMoney(rec);close();
+  };
+  const delSale=()=>{
+    if(!window.confirm("Delete this sale? Its income and payout entries come out of Money too, and the work goes back to Available."))return;
+    const s=sales.find(x=>x.id===editId);syncSaleMoney(s,true);
+    setSales(ss=>ss.filter(x=>x.id!==editId));setArts(as=>as.map(a=>a.id===s.artworkId?{...a,status:"Available"}:a));close();
+  };
+  const markSale=(s,field)=>{const rec={...s,[field]:todayStr()};setSales(ss=>ss.map(x=>x.id===s.id?rec:x));syncSaleMoney(rec);};
+
+  const openStock=k=>{setKForm({...emptyStock,...(k||{}),sizes:{...((k||{}).sizes||{})}});setEditId(k?k.id:null);setErr("");setModal("stock");};
+  const saveStock=()=>{if(!kForm.name.trim())return setErr("Add the item's name.");if(editId)setStock(ks=>ks.map(k=>k.id===editId?{...k,...kForm}:k));else setStock(ks=>[{...kForm,id:uid(),added:todayStr()},...ks]);close();};
+  const delStock=()=>{if(!window.confirm("Delete this item from your stock?"))return;setStock(ks=>ks.filter(k=>k.id!==editId));close();};
+  const cItem=stock.find(k=>k.id===cForm.itemId);
+  const openCSale=k=>{const z=STOCK_SIZES.filter(z=>n((k.sizes||{})[z])>0);setCForm({itemId:k.id,size:z.length===1?z[0]:"",qty:"1",amount:k.price,date:todayStr()});setErr("");setModal("csale");};
+  const saveCSale=()=>{
+    const q=n(cForm.qty),have=n(((cItem||{}).sizes||{})[cForm.size]);
+    if(!cForm.size)return setErr("Pick a size.");
+    if(q<1||q%1)return setErr("Quantity needs to be a whole number.");
+    if(q>have)return setErr(`You only have ${have} in that size.`);
+    if(!n(cForm.amount))return setErr("Add the total they paid.");
+    setStock(ks=>ks.map(k=>k.id===cItem.id?{...k,sizes:{...k.sizes,[cForm.size]:String(have-q)}}:k));
+    store.set("money",[{id:uid(),date:cForm.date||todayStr(),type:"Income",description:`C DOT: ${cItem.name} (${cForm.size}) x${q}`,amount:cForm.amount,category:"C DOT",stream:"C DOT"},...store.get("money",[])]);
+    close();
+  };
+
+  const photoTo=setter=>async e=>{
+    const f=e.target.files&&e.target.files[0];if(!f)return;setUploading(true);
+    try{const url=await resizeImage(f,320);setter(x=>({...x,photo:url}));}catch(x){console.error(x);setErr("That photo couldn't be read. Try a JPG or PNG.");}
+    setUploading(false);
+  };
+
+  const shown=arts.filter(a=>(!filter||a.status===filter)&&(!search||`${a.title} ${a.artist} ${a.medium} ${a.location} ${a.notes}`.toLowerCase().includes(search.toLowerCase())));
+  const avail=arts.filter(a=>a.status==="Available");
+  const owed=owedToArtists(sales),waiting=sales.filter(s=>!s.paidDate);
+  const collected=sales.filter(s=>s.paidDate);
+  const sum=(l,f)=>l.reduce((s,x)=>s+n(f(x)),0);
+  const units=sum(stock,stockQty);
+
+  const accent=C.mintDeep,mid=C.mintMed;
+  const cards=min=>({display:"grid",gridTemplateColumns:`repeat(auto-fill,minmax(min(${min}px,100%),1fr))`,gap:14});
+  const two={display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12};
+  const Stat=(l,v,sub,bg)=><Card key={l} color={bg} style={{textAlign:"center",padding:14}}><Lbl style={{color:C.charcoal,marginBottom:4}}>{l}</Lbl><div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:26,color:C.charcoal}}>{v}</div><div style={{fontSize:11,color:"#666"}}>{sub}</div></Card>;
+  const stats={display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(125px,1fr))",gap:12,marginBottom:18};
+  const empty=t=><div style={{padding:40,textAlign:"center",color:C.gray,fontStyle:"italic",fontSize:14}}>{t}</div>;
+  const thumb=(p,label)=>p?<img src={p} alt={label} style={{width:76,height:76,objectFit:"cover",borderRadius:8,flexShrink:0}}/>:<div style={{width:76,height:76,borderRadius:8,background:C.mint,color:accent,display:"flex",alignItems:"center",justifyContent:"center",fontSize:24,flexShrink:0}}>✦</div>;
+  const photoField=(form,setter)=><div style={{display:"flex",gap:14,alignItems:"center"}}>{thumb(form.photo,"")}<div style={{minWidth:0}}><Lbl>Photo</Lbl><input type="file" accept="image/*" onChange={photoTo(setter)} style={{fontSize:12,maxWidth:"100%"}}/>{uploading&&<div style={{fontSize:11,color:C.gray}}>Processing photo…</div>}{form.photo&&<button onClick={()=>setter(f=>({...f,photo:""}))} style={{display:"block",marginTop:6,background:"none",border:"none",cursor:"pointer",color:C.roseMed,fontSize:11,fontWeight:700,padding:0}}>Remove photo</button>}</div></div>;
+  const foot=(save,del,label)=><div><div style={{fontSize:12,color:"#B03030",fontWeight:700,minHeight:18}}>{err}</div><div style={{display:"flex",gap:10,justifyContent:"space-between",flexWrap:"wrap"}}><div>{editId&&del&&<Btn outline sm color="#D06060" onClick={del}>Delete</Btn>}</div><div style={{display:"flex",gap:10}}><Btn outline sm color={C.gray} onClick={close}>Cancel</Btn><Btn color={mid} onClick={save}>{label||(editId?"Save":"Add")}</Btn></div></div></div>;
+  const A=k=>v=>setAForm(f=>({...f,[k]:v})),S=k=>v=>setSForm(f=>({...f,[k]:v})),K=k=>v=>setKForm(f=>({...f,[k]:v}));
+  const artistInput=(val,on)=><input list="hq-artist-names" value={val} onChange={e=>on(e.target.value)} placeholder="Artist's name" style={{border:"1.5px solid rgba(0,0,0,0.1)",borderRadius:8,padding:"7px 11px",fontSize:13,outline:"none",width:"100%",background:C.white,fontFamily:"inherit",boxSizing:"border-box"}}/>;
+
+  return <div>
+    <datalist id="hq-artist-names">{[...new Set(artistNames)].map(x=><option key={x} value={x}/>)}</datalist>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
+      <SecTitle color={accent} style={{marginBottom:0}}>Inventory 🏷</SecTitle>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{[["artworks","Artworks"],["sales","Sales + Payouts"],["cdot","C DOT Stock"]].map(([id,l])=><button key={id} onClick={()=>setSection(id)} style={{padding:"7px 16px",borderRadius:20,border:`2px solid ${mid}`,background:section===id?mid:"transparent",color:section===id?"#fff":accent,fontWeight:800,fontSize:12,letterSpacing:"0.06em",cursor:"pointer",fontFamily:"'Barlow Condensed',sans-serif",textTransform:"uppercase"}}>{l}</button>)}</div>
+    </div>
+
+    {section==="artworks"&&<div>
+      <div style={stats}>{[Stat("Available",avail.length,`${fmtK(sum(avail,a=>a.price))} total price`,C.mint),Stat("Your share if sold",fmtK(sum(avail,a=>n(a.price)*(1-n(a.artistPct)/100))),"after artists are paid",C.gold),Stat("On hold",arts.filter(a=>a.status==="On Hold").length,"waiting on a yes",C.yellow),Stat("Not offered yet",avail.filter(a=>!(a.offered||[]).length).length,"available, no collector contacted",C.lav)]}</div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16}}>
+        <Inp value={search} onChange={setSearch} placeholder="Search title, artist, location…" style={{width:220}}/>
+        <Sel value={filter} onChange={setFilter} options={[{v:"",l:"All Status"},...ART_STATUSES]} style={{width:160}}/>
+        <Btn color={mid} onClick={()=>openArt()}>+ Add Artwork</Btn>
+      </div>
+      {!shown.length&&empty(arts.length?"No artworks match your search or filter.":"No artworks yet. Start with the works you could sell this month.")}
+      <div style={cards(290)}>{shown.map(a=><Card key={a.id} style={{padding:16}}>
+        <div style={{display:"flex",gap:12,cursor:"pointer"}} onClick={()=>openArt(a)}>
+          {thumb(a.photo,a.title)}
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontWeight:700,fontSize:15,lineHeight:1.25,overflowWrap:"anywhere"}}>{a.title}</div>
+            <div style={{fontSize:12,color:"#666",marginTop:2}}>{[a.artist,a.year].filter(Boolean).join(", ")}</div>
+            <div style={{fontSize:14,fontWeight:700,color:accent,margin:"5px 0"}}>{n(a.price)?fmtK(a.price):"Price not set"}</div>
+            <StatusTag status={a.status} colors={ART_STATUS_COLORS}/>
+          </div>
+        </div>
+        <div style={{fontSize:12,color:"#666",marginTop:10,lineHeight:1.5}}>{[a.medium,a.dimensions].filter(Boolean).join(" · ")}{a.location&&<div>Location: {a.location}</div>}
+          <div>{(a.offered||[]).length?`Offered to ${a.offered.map(o=>cName(o.collectorId)||o.name).join(", ")}`:"Not offered to anyone yet"}</div></div>
+        {(a.status==="Available"||a.status==="On Hold")&&<div style={{marginTop:12}}><Btn sm color={mid} onClick={()=>openSale(null,a)}>Record Sale</Btn></div>}
+      </Card>)}</div>
+    </div>}
+
+    {section==="sales"&&<div>
+      <div style={stats}>{[Stat("Total sales",fmtK(sum(collected,s=>s.price)),"paid by collectors",C.mint),Stat("You keep",fmtK(sum(collected,s=>n(s.price)-n(s.artistShare))),"after artist shares",C.gold),Stat("Owed to artists",fmtK(sum(owed,s=>s.artistShare)),`${owed.length} payout${owed.length===1?"":"s"} to send`,owed.length?C.rose:C.mint),Stat("Waiting on collectors",fmtK(sum(waiting,s=>s.price)),`${waiting.length} sale${waiting.length===1?"":"s"}`,C.lav)]}</div>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:16}}><Btn color={mid} onClick={()=>openSale()}>+ Record Sale</Btn><span style={{fontSize:12,color:"#666",flex:"1 1 260px"}}>Sales here go into Money and Road to $300K on their own once the collector pays. Don't log them again.</span></div>
+      {!sales.length&&empty("No sales recorded yet. Tap Record Sale on any artwork.")}
+      <div style={cards(290)}>{sales.slice().sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(s=>{const due=s.paidDate&&!s.artistPaidDate&&n(s.artistShare)>0;return <Card key={s.id} style={{padding:16,borderLeft:`5px solid ${due?C.roseMed:mid}`}}>
+        <div style={{cursor:"pointer"}} onClick={()=>openSale(s)}>
+          <div style={{fontWeight:700,fontSize:15,overflowWrap:"anywhere"}}>{s.title}</div>
+          <div style={{fontSize:12,color:"#666",marginBottom:8}}>{[s.artist,cName(s.collectorId)||s.buyer?`to ${cName(s.collectorId)||s.buyer}`:"",fmtDate(s.date)].filter(Boolean).join(" · ")}</div>
+          <div style={{display:"flex",gap:16,flexWrap:"wrap",fontSize:12,color:"#666"}}>{[["Sale",s.price],["Artist",s.artistShare],["You keep",n(s.price)-n(s.artistShare)]].map(([l,v])=><span key={l}>{l}<br/><b style={{fontSize:15,color:C.charcoal}}>{fmtMoney(v)}</b></span>)}</div>
+          <div style={{fontSize:12,marginTop:10,lineHeight:1.6}}><div>{s.paidDate?`Collector paid ${fmtDate(s.paidDate)}`:"Waiting on the collector's payment"}</div>{n(s.artistShare)>0&&<div style={{color:due?"#B03030":C.charcoal,fontWeight:due?700:400}}>{s.artistPaidDate?`Artist paid ${fmtDate(s.artistPaidDate)}`:"Artist not paid yet"}</div>}</div>
+        </div>
+        <div style={{display:"flex",gap:8,marginTop:10,flexWrap:"wrap"}}>{!s.paidDate&&<Btn sm color={mid} onClick={()=>markSale(s,"paidDate")}>Collector paid today</Btn>}{due&&<Btn sm color={C.roseMed} onClick={()=>markSale(s,"artistPaidDate")}>Artist paid today</Btn>}</div>
+      </Card>;})}</div>
+    </div>}
+
+    {section==="cdot"&&<div>
+      <div style={stats}>{[Stat("Pieces in stock",units,`${stock.length} item${stock.length===1?"":"s"}`,C.mint),Stat("Worth at full price",fmtK(sum(stock,k=>stockQty(k)*n(k.price))),"if it all sells",C.gold),Stat("Sold out",stock.filter(k=>!stockQty(k)).length,"restock or retire",C.rose)]}</div>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:16}}><Btn color={mid} onClick={()=>openStock()}>+ Add Item</Btn><span style={{fontSize:12,color:"#666",flex:"1 1 260px"}}>Record Sale lowers the count and logs the income. Orders from your C DOT site don't come in on their own, so record those here too.</span></div>
+      {!stock.length&&empty("No C DOT items yet. Count what you have and add it here.")}
+      <div style={cards(290)}>{stock.map(k=>{const q=stockQty(k);return <Card key={k.id} style={{padding:16}}>
+        <div style={{display:"flex",gap:12,cursor:"pointer"}} onClick={()=>openStock(k)}>{thumb(k.photo,k.name)}<div style={{minWidth:0}}><div style={{fontWeight:700,fontSize:15,overflowWrap:"anywhere"}}>{k.name}</div><div style={{fontSize:14,fontWeight:700,color:accent,margin:"4px 0"}}>{n(k.price)?fmtK(k.price):"Price not set"}</div><div style={{fontSize:12,fontWeight:700,color:q?C.charcoal:"#B03030"}}>{q?`${q} in stock`:"Sold out"}</div></div></div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",margin:"12px 0"}}>{STOCK_SIZES.filter(z=>(k.sizes||{})[z]!==undefined&&k.sizes[z]!=="").map(z=><span key={z} style={{background:n(k.sizes[z])?C.mint:C.lgray,borderRadius:8,padding:"3px 9px",fontSize:12,fontWeight:700}}>{z}: {n(k.sizes[z])}</span>)}</div>
+        {q>0&&<Btn sm color={mid} onClick={()=>openCSale(k)}>Record Sale</Btn>}
+      </Card>;})}</div>
+    </div>}
+
+    <Modal open={modal==="art"} onClose={close} title={editId?"Edit Artwork":"New Artwork"} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      {photoField(aForm,setAForm)}
+      <div><Lbl>Title</Lbl><Inp value={aForm.title} onChange={A("title")} placeholder="Title of the work"/></div>
+      <div style={two}><div><Lbl>Artist</Lbl>{artistInput(aForm.artist,A("artist"))}</div><div><Lbl>Status</Lbl><Sel value={aForm.status} onChange={v=>A("status")(v||"Available")} options={ART_STATUSES}/></div></div>
+      <div style={two}><div><Lbl>Price ($)</Lbl><Inp type="number" value={aForm.price} onChange={A("price")}/></div><div><Lbl>Artist's share (%)</Lbl><Inp type="number" value={aForm.artistPct} onChange={A("artistPct")}/></div></div>
+      <div style={two}><div><Lbl>Medium</Lbl><Inp value={aForm.medium} onChange={A("medium")} placeholder="e.g. oil on canvas"/></div><div><Lbl>Dimensions</Lbl><Inp value={aForm.dimensions} onChange={A("dimensions")} placeholder="e.g. 36 x 48 in"/></div></div>
+      <div style={two}><div><Lbl>Year</Lbl><Inp value={aForm.year} onChange={A("year")}/></div><div><Lbl>Location</Lbl><Inp value={aForm.location} onChange={A("location")} placeholder="e.g. gallery, storage"/></div></div>
+      <div><Lbl>Offered to</Lbl>
+        {(aForm.offered||[]).map(o=><div key={o.collectorId} style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:13,padding:"5px 0",borderBottom:`1px solid ${C.lgray}`}}><span>{cName(o.collectorId)||o.name} <span style={{color:C.gray,fontSize:11}}>{fmtDate(o.date)}</span></span><button onClick={()=>setAForm(f=>({...f,offered:f.offered.filter(x=>x.collectorId!==o.collectorId)}))} style={{background:"none",border:"none",cursor:"pointer",color:C.gray,fontSize:16}}>×</button></div>)}
+        {collectors.length?<Sel value={offerTo} onChange={addOffer} options={collectorOpts} style={{marginTop:6}}/>:<div style={{fontSize:12,color:C.gray}}>Add people in Collectors first, then pick them here.</div>}
+        <div style={{fontSize:11,color:C.gray,marginTop:4}}>Adding someone also updates their last contact date to today.</div></div>
+      <div><Lbl>Notes</Lbl><Txta value={aForm.notes} onChange={A("notes")} rows={2}/></div>
+      {foot(saveArt,delArt)}
+    </div></Modal>
+
+    <Modal open={modal==="sale"} onClose={close} title={editId?"Edit Sale":"Record Sale"} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={two}><div><Lbl>Work</Lbl><Inp value={sForm.title} onChange={S("title")} placeholder="Title"/></div><div><Lbl>Artist</Lbl>{artistInput(sForm.artist,S("artist"))}</div></div>
+      <div style={two}><div><Lbl>Collector</Lbl><Sel value={sForm.collectorId} onChange={S("collectorId")} options={collectorOpts}/></div><div><Lbl>Or type a name</Lbl><Inp value={sForm.buyer} onChange={S("buyer")} placeholder="If not in Collectors"/></div></div>
+      <div style={two}><div><Lbl>Sale price ($)</Lbl><Inp type="number" value={sForm.price} onChange={v=>setSForm(f=>({...f,price:v,artistShare:share(v,f.artistPct)}))}/></div><div><Lbl>Sale date</Lbl><Inp type="date" value={sForm.date} onChange={S("date")}/></div></div>
+      <div style={two}><div><Lbl>Artist's share (%)</Lbl><Inp type="number" value={sForm.artistPct} onChange={v=>setSForm(f=>({...f,artistPct:v,artistShare:share(f.price,v)}))}/></div><div><Lbl>Artist's share ($)</Lbl><Inp type="number" value={sForm.artistShare} onChange={v=>setSForm(f=>({...f,artistShare:v,artistPct:n(f.price)?String(Math.round(n(v)/n(f.price)*10000)/100):f.artistPct}))}/></div></div>
+      <div style={{background:C.gold,borderRadius:8,padding:"9px 12px",fontSize:14}}>You keep <b>{fmtMoney(n(sForm.price)-n(sForm.artistShare))}</b></div>
+      <div style={two}><div><Lbl>Collector paid on</Lbl><Inp type="date" value={sForm.paidDate} onChange={S("paidDate")}/></div><div><Lbl>Artist paid on</Lbl><Inp type="date" value={sForm.artistPaidDate} onChange={S("artistPaidDate")}/></div></div>
+      <div style={{fontSize:11,color:C.gray}}>Leave a date blank until the full payment has gone through.</div>
+      <div><Lbl>Notes</Lbl><Txta value={sForm.notes} onChange={S("notes")} rows={2}/></div>
+      {foot(saveSale,delSale)}
+    </div></Modal>
+
+    <Modal open={modal==="stock"} onClose={close} title={editId?"Edit C DOT Item":"New C DOT Item"} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      {photoField(kForm,setKForm)}
+      <div><Lbl>Item</Lbl><Inp value={kForm.name} onChange={K("name")} placeholder="e.g. logo hoodie, pink"/></div>
+      <div style={two}><div><Lbl>Price ($)</Lbl><Inp type="number" value={kForm.price} onChange={K("price")}/></div><div><Lbl>Cost to make ($)</Lbl><Inp type="number" value={kForm.cost} onChange={K("cost")}/></div></div>
+      <div><Lbl>How many of each size</Lbl><div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>{STOCK_SIZES.map(z=><div key={z}><div style={{fontSize:11,fontWeight:700,marginBottom:3}}>{z}</div><Inp type="number" value={(kForm.sizes||{})[z]||""} onChange={v=>setKForm(f=>({...f,sizes:{...f.sizes,[z]:v}}))} placeholder="0"/></div>)}</div></div>
+      <div><Lbl>Notes</Lbl><Txta value={kForm.notes} onChange={K("notes")} rows={2}/></div>
+      {foot(saveStock,delStock)}
+    </div></Modal>
+
+    <Modal open={modal==="csale"} onClose={close} title={`Sell ${(cItem||{}).name||""}`} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={two}><div><Lbl>Size</Lbl><Sel value={cForm.size} onChange={v=>setCForm(f=>({...f,size:v}))} options={STOCK_SIZES.filter(z=>n(((cItem||{}).sizes||{})[z])>0).map(z=>({v:z,l:`${z} (${cItem.sizes[z]} left)`}))}/></div><div><Lbl>How many</Lbl><Inp type="number" value={cForm.qty} onChange={v=>setCForm(f=>({...f,qty:v,amount:String(n(v)*n((cItem||{}).price))}))}/></div></div>
+      <div style={two}><div><Lbl>Total paid ($)</Lbl><Inp type="number" value={cForm.amount} onChange={v=>setCForm(f=>({...f,amount:v}))}/></div><div><Lbl>Date</Lbl><Inp type="date" value={cForm.date} onChange={v=>setCForm(f=>({...f,date:v}))}/></div></div>
+      {foot(saveCSale,null,"Record Sale")}
+    </div></Modal>
+  </div>;
+}
+
 // ── COLLECTORS TAB ────────────────────────────────────
 function CollectorsTab(){
-  const emptyForm={name:"",photo:"",email:"",phone:"",city:"",status:"Lead",interests:"",worksOwned:"",priceRange:"",lastContact:"",source:"",notes:""};
+  const emptyForm={name:"",photo:"",email:"",phone:"",city:"",status:"Lead",interests:"",worksOwned:"",priceRange:"",lastContact:"",nextStep:"",nextDate:"",source:"",notes:""};
+  const [view,setView]=useState("");
+  const [sales]=useState(()=>store.get("inv_sales",[]));
   const [collectors,setCollectors]=useState([]);
   const [modal,setModal]=useState(false);
   const [editId,setEditId]=useState(null);
@@ -1105,7 +1381,7 @@ function CollectorsTab(){
     else setCollectors(cs=>[{...form,id:uid(),added:todayStr()},...cs]);
     setModal(false);
   };
-  const del=id=>setCollectors(cs=>cs.filter(c=>c.id!==id));
+  const del=id=>{const x=collectors.find(p=>p.id===id);if(window.confirm(`Delete ${(x&&x.name)||"this collector"}? This can't be undone.`))setCollectors(cs=>cs.filter(c=>c.id!==id));};
 
   const handlePhoto=async e=>{
     const file=e.target.files&&e.target.files[0];
@@ -1118,7 +1394,13 @@ function CollectorsTab(){
     setUploading(false);
   };
 
+  const cutoff=plusDays(-60);
+  const isDue=c=>!!c.nextDate&&c.nextDate<=todayStr();
+  const isQuiet=c=>c.status!=="Cold"&&(!c.lastContact||c.lastContact<=cutoff);
+  const contacted=id=>setCollectors(cs=>cs.map(c=>c.id===id?{...c,lastContact:todayStr(),nextStep:"",nextDate:""}:c));
   const filtered=collectors.filter(c=>{
+    if(view==="due"&&!isDue(c))return false;
+    if(view==="quiet"&&!isQuiet(c))return false;
     if(filterStatus&&c.status!==filterStatus)return false;
     if(search){
       const hay=`${c.name} ${c.city||""} ${c.interests||""} ${c.worksOwned||""} ${c.notes||""}`.toLowerCase();
@@ -1143,6 +1425,10 @@ function CollectorsTab(){
       </div>
     </div>
 
+    <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+      {[["","Everyone",collectors.length],["due","Follow-ups due",collectors.filter(isDue).length],["quiet","No contact in 60 days",collectors.filter(isQuiet).length]].map(([v,l,k])=><Btn key={v} sm outline={view!==v} color={C.tealMed} onClick={()=>setView(v)}>{l} ({k})</Btn>)}
+    </div>
+
     <div style={{display:"flex",gap:10,marginBottom:20,flexWrap:"wrap"}}>
       {COLLECTOR_STATUSES.map(s=>{const n=collectors.filter(c=>c.status===s).length;return<div key={s} style={{background:COLLECTOR_STATUS_COLORS[s]||C.lgray,borderRadius:10,padding:"5px 12px",fontSize:12,fontWeight:700,color:C.charcoal}}>{s}: {n}</div>;})}
     </div>
@@ -1164,6 +1450,9 @@ function CollectorsTab(){
         </div>
         {c.interests&&<div style={{fontSize:12,color:C.charcoal,marginTop:12,lineHeight:1.5}}><strong style={{color:C.tealDeep}}>Interested in:</strong> {c.interests}</div>}
         {c.worksOwned&&<div style={{fontSize:12,color:C.charcoal,marginTop:6,lineHeight:1.5}}><strong style={{color:C.tealDeep}}>Owns:</strong> {c.worksOwned}</div>}
+        {sales.some(s=>s.collectorId===c.id)&&<div style={{fontSize:12,color:C.charcoal,marginTop:6,lineHeight:1.5}}><strong style={{color:C.tealDeep}}>Bought:</strong> {sales.filter(s=>s.collectorId===c.id).map(s=>`${s.title} (${fmtK(s.price)})`).join(", ")}</div>}
+        {(c.nextStep||c.nextDate)&&<div style={{fontSize:12,background:isDue(c)?"#FFE5E5":"#F0FAF8",borderRadius:8,padding:"7px 10px",marginTop:10,lineHeight:1.4}}><b>Next:</b> {c.nextStep||"Follow up"}{c.nextDate?` · ${fmtDate(c.nextDate)}`:""}</div>}
+        {(isDue(c)||isQuiet(c))&&<div style={{marginTop:10}} onClick={e=>e.stopPropagation()}><Btn sm outline color={C.tealDeep} onClick={()=>contacted(c.id)}>Contacted today</Btn></div>}
         <div style={{display:"flex",gap:14,marginTop:10,flexWrap:"wrap"}}>
           {c.priceRange&&<span style={{fontSize:11,color:C.gray}}>Range: <strong style={{color:C.charcoal}}>{c.priceRange}</strong></span>}
           {c.lastContact&&<span style={{fontSize:11,color:C.gray}}>Last contact: <strong style={{color:C.charcoal}}>{fmtDate(c.lastContact)}</strong></span>}
@@ -1201,6 +1490,10 @@ function CollectorsTab(){
           <div><Lbl>Price Range</Lbl><Inp value={form.priceRange} onChange={v=>setForm({...form,priceRange:v})} placeholder="e.g. $2K–$10K"/></div>
           <div><Lbl>Last Contact</Lbl><Inp type="date" value={form.lastContact} onChange={v=>setForm({...form,lastContact:v})}/></div>
         </div>
+        <div style={{display:"grid",gridTemplateColumns:"1.6fr 1fr",gap:12}}>
+          <div><Lbl>Next Step</Lbl><Inp value={form.nextStep} onChange={v=>setForm({...form,nextStep:v})} placeholder="e.g. Send new works"/></div>
+          <div><Lbl>By When</Lbl><Inp type="date" value={form.nextDate} onChange={v=>setForm({...form,nextDate:v})}/></div>
+        </div>
         <div><Lbl>How You Met / Source</Lbl><Inp value={form.source} onChange={v=>setForm({...form,source:v})} placeholder="e.g. FEMME Art Fair, referral, Instagram DM"/></div>
         <div><Lbl>Notes</Lbl><Txta value={form.notes} onChange={v=>setForm({...form,notes:v})} rows={3} placeholder="Preferences, follow-up plans, anything to remember…"/></div>
         <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
@@ -1235,7 +1528,7 @@ function ArtistsTab(){
     else setArtists(as=>[{...form,id:uid(),added:todayStr()},...as]);
     setModal(false);
   };
-  const del=id=>setArtists(as=>as.filter(a=>a.id!==id));
+  const del=id=>{const x=artists.find(p=>p.id===id);if(window.confirm(`Delete ${(x&&x.name)||"this artist"}? This can't be undone.`))setArtists(as=>as.filter(a=>a.id!==id));};
 
   const handlePhoto=async e=>{
     const file=e.target.files&&e.target.files[0];
@@ -1419,7 +1712,7 @@ const MONTHLY_AUDIT = [
   {cat:"🖼 Gallery + Advisory Ops", items:[
     "Review all active advisory projects and client statuses",
     "Assess new business pipeline — any proposals to send?",
-    "Follow up with key contacts (Christy Schlesinger, Emalia Tamanikwa)",
+    "Follow up with key contacts (listed in Biz Ops)",
     "Check any open RFPs or grant opportunities",
     "Review and update your advisory services menu / pricing",
     "Website or portfolio update needed?",
@@ -1436,7 +1729,7 @@ const MONTHLY_AUDIT = [
     "Identify what flopped and adjust strategy",
     "Plan content pillars and themes for next month",
     "Check follower growth across all platforms",
-    "Substack open rates and subscriber growth check",
+    "Newsletter open rates and member growth check",
     "Any brand deal pitches to send this month?",
   ]},
   {cat:"👗 C DOT. Brand Review", items:[
@@ -1463,7 +1756,12 @@ const MONTHLY_AUDIT = [
   ]},
 ];
 
+// The items that move money, for months without a full reset day
+const MONEY_ITEMS=["Full income vs expense review","Invoice all outstanding work","Check tax documents","Check for any subscriptions","Review all active advisory projects","Assess new business pipeline","Follow up with key contacts","Check any open RFPs","Review public art call deadlines","Any brand deal pitches"];
+const isStar=t=>MONEY_ITEMS.some(m=>t.startsWith(m));
+
 function ResetTab(){
+  const [short,setShort]=useState(false);
   const [view,setView]=useState("weekly");
   const [weeklyResets,setWR]=useState([]);
   const [monthlyResets,setMR]=useState([]);
@@ -1503,21 +1801,21 @@ function ResetTab(){
     setWA(a=>[{id:uid(),date:todayStr(),checks:{...wChecks},note:wAuditNote,total,done},...a]);
     setWC({});setWAN("");
   };
+  const mCount=f=>MONTHLY_AUDIT.reduce((s,c,ci)=>s+c.items.filter((t,ii)=>(!short||isStar(t))&&f(`${ci}_${ii}`)).length,0);
   const saveMonthlyAudit=()=>{
-    const total=MONTHLY_AUDIT.reduce((s,c)=>s+c.items.length,0);
-    const done=Object.values(mChecks).filter(Boolean).length;
+    const total=mTotal,done=mDone;
     setMA(a=>[{id:uid(),date:todayStr(),checks:{...mChecks},note:mAuditNote,total,done},...a]);
     setMC({});setMAN("");
   };
 
   const wTotal=WEEKLY_AUDIT.reduce((s,c)=>s+c.items.length,0);
   const wDone=Object.values(wChecks).filter(Boolean).length;
-  const mTotal=MONTHLY_AUDIT.reduce((s,c)=>s+c.items.length,0);
-  const mDone=Object.values(mChecks).filter(Boolean).length;
+  const mTotal=mCount(()=>true);
+  const mDone=mCount(k=>mChecks[k]);
 
   const CAT_COLORS=[C.pink,C.lav,C.mint,C.peach,C.yellow,C.blue,C.rose,C.lilac,C.mint];
 
-  const AuditChecklist=({items:ITEMS,checks,setChecks,note,setNote,total,done,onSave,accentColor})=>(
+  const AuditChecklist=({items:ITEMS,checks,setChecks,note,setNote,total,done,onSave,accentColor,stars})=>(
     <div>
       {/* Progress bar */}
       <div style={{background:C.white,borderRadius:12,padding:"16px 20px",marginBottom:20,border:`1.5px solid rgba(0,0,0,0.07)`}}>
@@ -1527,7 +1825,7 @@ function ResetTab(){
         </div>
         <ProgressBar val={done} max={total} color={accentColor}/>
         <div style={{display:"flex",gap:10,marginTop:12,flexWrap:"wrap"}}>
-          <button onClick={()=>setChecks(()=>{const all={};ITEMS.forEach((c,ci)=>c.items.forEach((_,ii)=>{all[`${ci}_${ii}`]=true;}));return all;})} style={{background:"none",border:`1.5px solid ${accentColor}`,borderRadius:16,padding:"4px 14px",fontSize:11,cursor:"pointer",color:accentColor,fontWeight:700}}>✓ Check All</button>
+          <button onClick={()=>setChecks(()=>{const all={};ITEMS.forEach((c,ci)=>c.items.forEach((t,ii)=>{if(!stars||!short||isStar(t))all[`${ci}_${ii}`]=true;}));return all;})} style={{background:"none",border:`1.5px solid ${accentColor}`,borderRadius:16,padding:"4px 14px",fontSize:11,cursor:"pointer",color:accentColor,fontWeight:700}}>✓ Check All</button>
           <button onClick={()=>setChecks({})} style={{background:"none",border:`1.5px solid ${C.lgray}`,borderRadius:16,padding:"4px 14px",fontSize:11,cursor:"pointer",color:C.gray,fontWeight:700}}>↺ Clear All</button>
         </div>
       </div>
@@ -1535,18 +1833,21 @@ function ResetTab(){
       {/* Checklist by category */}
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(340px,1fr))",gap:14,marginBottom:20}}>
         {ITEMS.map((cat,ci)=>{
-          const catDone=cat.items.filter((_,ii)=>checks[`${ci}_${ii}`]).length;
+          const vis=t=>!stars||!short||isStar(t),visN=cat.items.filter(vis).length;
+          if(!visN)return null;
+          const catDone=cat.items.filter((t,ii)=>vis(t)&&checks[`${ci}_${ii}`]).length;
           const col=CAT_COLORS[ci%CAT_COLORS.length];
           return <div key={ci} style={{background:col+"44",borderRadius:12,padding:16,borderTop:`3px solid ${col}`}}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
               <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:800,fontSize:14,textTransform:"uppercase",letterSpacing:"0.05em",color:C.charcoal}}>{cat.cat}</div>
-              <span style={{background:catDone===cat.items.length?C.mint:col,borderRadius:10,padding:"2px 10px",fontSize:11,fontWeight:700,color:C.charcoal}}>{catDone}/{cat.items.length}</span>
+              <span style={{background:catDone===visN?C.mint:col,borderRadius:10,padding:"2px 10px",fontSize:11,fontWeight:700,color:C.charcoal}}>{catDone}/{visN}</span>
             </div>
             {cat.items.map((item,ii)=>{
+              if(!vis(item))return null;
               const key=`${ci}_${ii}`;
               return <label key={ii} style={{display:"flex",alignItems:"flex-start",gap:8,marginBottom:8,cursor:"pointer"}}>
                 <input type="checkbox" checked={!!checks[key]} onChange={e=>setChecks(prev=>({...prev,[key]:e.target.checked}))} style={{marginTop:3,flexShrink:0,accentColor:accentColor}}/>
-                <span style={{fontSize:13,color:checks[key]?"#aaa":C.charcoal,textDecoration:checks[key]?"line-through":"none",lineHeight:1.5}}>{item}</span>
+                <span style={{fontSize:13,color:checks[key]?"#aaa":C.charcoal,textDecoration:checks[key]?"line-through":"none",lineHeight:1.5}}>{stars&&isStar(item)?"★ ":""}{item}</span>
               </label>;
             })}
           </div>;
@@ -1586,7 +1887,7 @@ function ResetTab(){
         <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:22,textTransform:"uppercase",letterSpacing:"0.05em",color:C.charcoal,marginBottom:4}}>Weekly Audit Checklist</div>
         <div style={{fontSize:13,color:"rgba(0,0,0,0.6)",lineHeight:1.6}}>Run this every week — ideally Friday or Sunday. Get your house in order across every area of your life and business before the next week begins.</div>
       </div>
-      <AuditChecklist items={WEEKLY_AUDIT} checks={wChecks} setChecks={setWC} note={wAuditNote} setNote={setWAN} total={wTotal} done={wDone} onSave={saveWeeklyAudit} accentColor={C.yellowMed}/>
+      {AuditChecklist({items:WEEKLY_AUDIT,checks:wChecks,setChecks:setWC,note:wAuditNote,setNote:setWAN,total:wTotal,done:wDone,onSave:saveWeeklyAudit,accentColor:C.yellowMed})}
     </div>}
 
     {view==="weekly"&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:20}}>
@@ -1621,7 +1922,8 @@ function ResetTab(){
         <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:22,textTransform:"uppercase",letterSpacing:"0.05em",color:C.charcoal,marginBottom:4}}>Monthly Audit Checklist</div>
         <div style={{fontSize:13,color:"rgba(0,0,0,0.6)",lineHeight:1.6}}>Run this at the end of every month. This is your full business and life audit — admin, finance, brand, social, gallery, C DOT, and personal growth all in one place.</div>
       </div>
-      <AuditChecklist items={MONTHLY_AUDIT} checks={mChecks} setChecks={setMC} note={mAuditNote} setNote={setMAN} total={mTotal} done={mDone} onSave={saveMonthlyAudit} accentColor={C.lavDeep}/>
+      <div style={{display:"flex",gap:8,marginBottom:16,flexWrap:"wrap"}}>{[[false,"Full audit"],[true,"★ Short version: 10 money items"]].map(([v,l])=><Btn key={l} sm outline={short!==v} color={C.lavDeep} onClick={()=>setShort(v)}>{l}</Btn>)}</div>
+      {AuditChecklist({items:MONTHLY_AUDIT,checks:mChecks,setChecks:setMC,note:mAuditNote,setNote:setMAN,total:mTotal,done:mDone,onSave:saveMonthlyAudit,accentColor:C.lavDeep,stars:true})}
     </div>}
 
     {view==="monthly"&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:20}}>
@@ -1719,8 +2021,8 @@ const BIZ_SECTIONS=[
   {key:"brand",label:"Brand Identity",emoji:"🎨",items:[{k:"Brand Name",v:""},{k:"CMA Pink",v:"#EAA8C2"},{k:"CMA Lavender",v:"#C3C0DB"},{k:"Charcoal",v:"#1A1A1A"},{k:"Lightning",v:"#FFE53B"},{k:"Primary Font",v:"Barlow Condensed"},{k:"Website",v:"chelamitchellart.com"}]},
   {key:"business",label:"Business Info",emoji:"📋",items:[{k:"Business Name",v:"Chela Mitchell Art Gallery"},{k:"EIN",v:""},{k:"Business Type",v:""},{k:"Year Founded",v:"2021"},{k:"DC Ward",v:"Ward 5"},{k:"NADA Member",v:"Yes"}]},
   {key:"banking",label:"Banking + Finance",emoji:"🏦",items:[{k:"Bank Name",v:""},{k:"Checking (last 4)",v:""},{k:"Savings (last 4)",v:""},{k:"Routing #",v:""},{k:"PayPal",v:""},{k:"Venmo/CashApp",v:""}]},
-  {key:"social",label:"Social Media",emoji:"📱",items:[{k:"Instagram",v:"@chelamitchellart"},{k:"TikTok",v:"@chelamitchellart"},{k:"Facebook",v:""},{k:"Substack",v:""},{k:"YouTube",v:""},{k:"LinkedIn",v:""}]},
-  {key:"contacts",label:"Key Contacts",emoji:"📇",items:[{k:"Perkins Eastman",v:"Christy Schlesinger"},{k:"EDENS",v:"Emalia Tamanikwa"},{k:"OAG Paralegal",v:"Alex Galarza"},{k:"Accountant",v:""},{k:"Lawyer",v:""},{k:"Insurance",v:""}]},
+  {key:"social",label:"Social Media",emoji:"📱",items:[{k:"Instagram",v:"@chelamitchellart"},{k:"TikTok",v:"@chelamitchellart"},{k:"Facebook",v:""},{k:"Newsletter",v:"chelamitchellart.com"},{k:"YouTube",v:""},{k:"LinkedIn",v:""}]},
+  {key:"contacts",label:"Key Contacts",emoji:"📇",items:[{k:"Accountant",v:""},{k:"Lawyer",v:""},{k:"Insurance",v:""}]},
   {key:"tools",label:"Tools + Subscriptions",emoji:"🔧",items:[{k:"Website Host",v:""},{k:"Email",v:""},{k:"Canva",v:""},{k:"Accounting",v:""},{k:"Monthly Tool Budget",v:""}]},
 ];
 
@@ -1731,7 +2033,7 @@ function BizOpsTab(){
   const [adding,setAdding]=useState(null);
   const [newItem,setNewItem]=useState({k:"",v:""});
 
-  useEffect(()=>{setData(store.get("bizops_data",{}));setInited(true);},[]);
+  useEffect(()=>{const bd=store.get("bizops_data",{});if(bd.social)bd.social=bd.social.map(i=>i.k===OLD_NEWS?{k:"Newsletter",v:"chelamitchellart.com"}:i);setData(bd);setInited(true);},[]);
   useEffect(()=>{if(inited){store.set("bizops_data",data);}},[data,inited]);
 
   const getItems=key=>data[key]||BIZ_SECTIONS.find(s=>s.key===key)?.items||[];
@@ -1971,13 +2273,13 @@ function PersonalTab(){
 
 
 // ── CONTENT CALENDAR ──────────────────────────────────
-const PLATFORMS=["IG","TikTok","Facebook Reels","Substack","YouTube"];
+const PLATFORMS=["IG","TikTok","Facebook Reels","Newsletter","YouTube"];
 const PILLARS=["Gallery Life","Art + Culture","DC Scene","Creative Biz","C DOT.","Personal Brand","Behind the Scenes","Other"];
 const CONTENT_STATUSES=["Idea","Scripted","Filmed","Edited","Scheduled","Posted"];
 const CONTENT_STATUS_COLORS={
   "Idea":C.lgray,"Scripted":C.lav,"Filmed":C.peach,"Edited":C.yellow,"Scheduled":C.blue,"Posted":C.mint
 };
-const PLATFORM_COLORS={"IG":C.pinkMed,"TikTok":"#444","Facebook Reels":C.blueMed,"Substack":C.yellowMed,"YouTube":"#CC3333"};
+const PLATFORM_COLORS={"IG":C.pinkMed,"TikTok":"#444","Facebook Reels":C.blueMed,"Newsletter":C.yellowMed,"YouTube":"#CC3333"};
 
 function ContentTab(){
   const [posts,setPosts]=useState([]);
@@ -1991,7 +2293,7 @@ function ContentTab(){
   const [form,setForm]=useState({title:"",platform:"IG",pillar:"",status:"Idea",caption:"",postDate:"",notes:""});
   const [inited,setInited]=useState(false);
 
-  useEffect(()=>{setPosts(store.get("content_posts",[]));setInited(true);},[]);
+  useEffect(()=>{setPosts(store.get("content_posts",[]).map(p=>p.platform===OLD_NEWS?{...p,platform:"Newsletter"}:p));setInited(true);},[]);
   useEffect(()=>{if(inited){store.set("content_posts",posts);}},[posts,inited]);
 
   const openNew=()=>{setForm({title:"",platform:"IG",pillar:"",status:"Idea",caption:"",postDate:todayStr(),notes:""});setEditing(null);setModal(true);};
@@ -2028,7 +2330,7 @@ function ContentTab(){
   const weekEnd=weekDays[6];
   const weekLabel2=`${weekStart.toLocaleDateString("en-US",{month:"short",day:"numeric"})} – ${weekEnd.toLocaleDateString("en-US",{month:"short",day:"numeric"})}`;
   const getPostsForDay=d=>{
-    const ds=d.toISOString().slice(0,10);
+    const ds=localISO(d);
     return posts.filter(p=>p.postDate===ds);
   };
 
@@ -2124,7 +2426,7 @@ function ContentTab(){
       <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>
         {weekDays.map((day,di)=>{
           const dayPosts=getPostsForDay(day);
-          const isToday=day.toISOString().slice(0,10)===todayStr();
+          const isToday=localISO(day)===todayStr();
           return <div key={di} style={{minHeight:160,background:isToday?C.pink+"55":C.white,borderRadius:12,border:`1.5px solid ${isToday?C.pinkMed:"rgba(0,0,0,0.07)"}`,padding:10,boxShadow:isToday?"0 0 0 2px "+C.pinkMed:"none"}}>
             <div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:800,fontSize:13,textTransform:"uppercase",letterSpacing:"0.06em",color:isToday?C.pinkDeep:C.gray,marginBottom:4}}>{DAY_NAMES[day.getDay()]}</div>
             <div style={{fontSize:11,color:isToday?C.pinkDeep:C.gray,marginBottom:8,fontWeight:isToday?700:400}}>{day.toLocaleDateString("en-US",{month:"short",day:"numeric"})}</div>
@@ -2133,7 +2435,7 @@ function ContentTab(){
               <div style={{fontSize:10,fontWeight:700,color:PLATFORM_COLORS[p.platform]||C.gray,marginBottom:2,textTransform:"uppercase",letterSpacing:"0.05em"}}>{p.platform}</div>
               <div style={{fontSize:12,fontWeight:600,color:C.charcoal,lineHeight:1.3,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical"}}>{p.title}</div>
             </div>)}
-            <button onClick={()=>{setForm({title:"",platform:"IG",pillar:"",status:"Idea",caption:"",postDate:day.toISOString().slice(0,10),notes:""});setEditing(null);setModal(true);}} style={{background:"none",border:`1px dashed ${C.roseMed}`,borderRadius:8,padding:"3px 0",width:"100%",fontSize:10,cursor:"pointer",color:C.roseMed,marginTop:4,fontWeight:700}}>+ add</button>
+            <button onClick={()=>{setForm({title:"",platform:"IG",pillar:"",status:"Idea",caption:"",postDate:localISO(day),notes:""});setEditing(null);setModal(true);}} style={{background:"none",border:`1px dashed ${C.roseMed}`,borderRadius:8,padding:"3px 0",width:"100%",fontSize:10,cursor:"pointer",color:C.roseMed,marginTop:4,fontWeight:700}}>+ add</button>
           </div>;
         })}
       </div>
@@ -2363,6 +2665,7 @@ function App(){
       case"tasks":return<TasksTab tasks={tasks} setTasks={setTasks} projects={projects} goToTab={setActiveTab}/>;
       case"projects":return<ProjectsTab projects={projects} setProjects={setProjects}/>;
       case"money":return<MoneyTab/>;
+      case"inventory":return<InventoryTab/>;
       case"collectors":return<CollectorsTab/>;
       case"artists":return<ArtistsTab/>;
       case"reset":return<ResetTab/>;
