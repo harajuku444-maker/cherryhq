@@ -52,6 +52,7 @@ const TABS=[
   {id:"projects",emoji:"◈",label:"Projects",            color:C.lav,   dark:C.lavMed,  content:"#F4F0FF"},
   {id:"money",   emoji:"💸",label:"Money + Invoices",   color:C.peach, dark:C.peachMed,content:"#FFF6F0"},
   {id:"inventory",emoji:"🏷",label:"Inventory",          color:C.mint,  dark:C.mintMed, content:"#F0FBF6"},
+  {id:"cdot",    emoji:"●",label:"C DOT",              color:"#DADADA",dark:C.charcoal,content:"#FAFAFA"},
   {id:"collectors",emoji:"🖼",label:"Collectors",       color:C.teal,  dark:C.tealMed, content:"#EFFBF9"},
   {id:"artists", emoji:"🎨",label:"Artists",            color:C.gold,  dark:C.goldMed, content:"#FDF9EF"},
   {id:"reset",   emoji:"↻",label:"Reset Studio",        color:C.yellow,dark:C.yellowMed,content:"#FFFDF0"},
@@ -1128,6 +1129,9 @@ const ART_STATUSES=["Available","On Hold","Sold","Returned to Artist"];
 const ART_STATUS_COLORS={"Available":C.mint,"On Hold":C.yellow,"Sold":C.pink,"Returned to Artist":C.lgray};
 const STOCK_SIZES=["XS","S","M","L","XL","2XL","3XL","One Size"];
 const stockQty=it=>STOCK_SIZES.reduce((s,z)=>s+Number((it.sizes||{})[z]||0),0);
+// Every C DOT piece that leaves or comes in gets one log entry, so stock, gifts and samples always add up.
+const CDOT_KINDS={sold:{l:"Sold",btn:"Record Sale",c:C.mint},gifted:{l:"Gifted",btn:"Gift",c:C.rose},sample:{l:"Sample",btn:"Make Sample",c:C.lav},restock:{l:"Restock",btn:"Restock",c:C.gold}};
+const CDOT_PAID=["Square","Website","Cash","Zelle / Cash App","Other"];
 // A sale writes its own Money entries: income once the collector pays, an expense once the artist is paid.
 const syncSaleMoney=(s,remove)=>{
   const next=store.get("money",[]).filter(e=>e.saleId!==s.id);
@@ -1140,11 +1144,11 @@ const syncSaleMoney=(s,remove)=>{
 };
 const owedToArtists=sales=>(sales||[]).filter(s=>s.paidDate&&!s.artistPaidDate&&Number(s.artistShare)>0);
 
-function InventoryTab(){
+function InventoryTab({only}){
   const emptyArt={title:"",artist:"",photo:"",medium:"",dimensions:"",year:"",price:"",artistPct:"50",status:"Available",location:"",offered:[],notes:""};
   const emptySale={artworkId:"",title:"",artist:"",collectorId:"",buyer:"",date:todayStr(),price:"",artistPct:"50",artistShare:"",paidDate:"",artistPaidDate:"",notes:""};
-  const emptyStock={name:"",photo:"",price:"150",cost:"",sizes:{},notes:""};
-  const [section,setSection]=useState("artworks");
+  const emptyStock={name:"",photo:"",price:"220",cost:"",sizes:{},notes:""};
+  const [section,setSection]=useState(only||"artworks");
   const [arts,setArts]=useState([]);
   const [sales,setSales]=useState([]);
   const [stock,setStock]=useState([]);
@@ -1158,18 +1162,26 @@ function InventoryTab(){
   const [aForm,setAForm]=useState(emptyArt);
   const [sForm,setSForm]=useState(emptySale);
   const [kForm,setKForm]=useState(emptyStock);
-  const [cForm,setCForm]=useState({itemId:"",size:"",qty:"1",amount:"",date:todayStr()});
+  const emptyMove={kind:"sold",itemId:"",size:"",qty:"1",amount:"",date:todayStr(),paid:"Square",who:"",expect:"",past:false,get:"took",campaign:""};
+  const [custs]=useState(()=>store.get("cdot_customers",[]));
+  const [camps]=useState(()=>store.get("cdot_campaigns",[]));
+  const [cForm,setCForm]=useState(emptyMove);
+  const [log,setLog]=useState([]);
+  const [giftCap,setGiftCap]=useState("5");
+  const [logKind,setLogKind]=useState("");
   const [offerTo,setOfferTo]=useState("");
   const [uploading,setUploading]=useState(false);
   const [err,setErr]=useState("");
 
   useEffect(()=>{
-    setArts(store.get("inv_artworks",[]));setSales(store.get("inv_sales",[]));setStock(store.get("inv_cdot",[]));
+    setArts(store.get("inv_artworks",[]));setSales(store.get("inv_sales",[]));setStock(store.get("inv_cdot",[]));setLog(store.get("inv_cdot_log",[]));setGiftCap(store.get("inv_cdot_giftcap","5"));
     setCollectors(store.get("collectors",[]));setArtistNames(store.get("artists",[]).map(a=>a.name).filter(Boolean));setInited(true);
   },[]);
   useEffect(()=>{if(inited){store.set("inv_artworks",arts);}},[arts,inited]);
   useEffect(()=>{if(inited){store.set("inv_sales",sales);}},[sales,inited]);
   useEffect(()=>{if(inited){store.set("inv_cdot",stock);}},[stock,inited]);
+  useEffect(()=>{if(inited){store.set("inv_cdot_log",log);}},[log,inited]);
+  useEffect(()=>{if(inited){store.set("inv_cdot_giftcap",giftCap);}},[giftCap,inited]);
 
   const close=()=>{setModal("");setEditId(null);setErr("");setOfferTo("");};
   const cName=id=>(collectors.find(c=>c.id===id)||{}).name||"";
@@ -1218,17 +1230,32 @@ function InventoryTab(){
   const saveStock=()=>{if(!kForm.name.trim())return setErr("Add the item's name.");if(editId)setStock(ks=>ks.map(k=>k.id===editId?{...k,...kForm}:k));else setStock(ks=>[{...kForm,id:uid(),added:todayStr()},...ks]);close();};
   const delStock=()=>{if(!window.confirm("Delete this item from your stock?"))return;setStock(ks=>ks.filter(k=>k.id!==editId));close();};
   const cItem=stock.find(k=>k.id===cForm.itemId);
-  const openCSale=k=>{const z=STOCK_SIZES.filter(z=>n((k.sizes||{})[z])>0);setCForm({itemId:k.id,size:z.length===1?z[0]:"",qty:"1",amount:k.price,date:todayStr()});setErr("");setModal("csale");};
-  const saveCSale=()=>{
-    const q=n(cForm.qty),have=n(((cItem||{}).sizes||{})[cForm.size]);
-    if(!cForm.size)return setErr("Pick a size.");
+  const openMove=(k,kind)=>{const z=STOCK_SIZES.filter(z=>n((k.sizes||{})[z])>0);setCForm({...emptyMove,kind,itemId:k.id,date:todayStr(),size:kind!=="restock"&&z.length===1?z[0]:"",amount:kind==="sold"?k.price:"",past:(kind==="gifted"||kind==="sample")&&!z.length,get:kind==="sold"&&!z.length?"pre":"took"});setErr("");setModal("cmove");};
+  const saveMove=()=>{
+    const f=cForm,q=n(f.qty),have=n(((cItem||{}).sizes||{})[f.size]),out=f.kind!=="restock",past=out&&f.past,pre=f.kind==="sold"&&!past&&f.get==="pre";
+    if(!cItem)return setErr("That item isn't in your stock anymore.");
+    if(!f.size)return setErr("Pick a size.");
     if(q<1||q%1)return setErr("Quantity needs to be a whole number.");
-    if(q>have)return setErr(`You only have ${have} in that size.`);
-    if(!n(cForm.amount))return setErr("Add the total they paid.");
-    setStock(ks=>ks.map(k=>k.id===cItem.id?{...k,sizes:{...k.sizes,[cForm.size]:String(have-q)}}:k));
-    store.set("money",[{id:uid(),date:cForm.date||todayStr(),type:"Income",description:`C DOT: ${cItem.name} (${cForm.size}) x${q}`,amount:cForm.amount,category:"C DOT",stream:"C DOT"},...store.get("money",[])]);
+    if(out&&!past&&!pre&&q>have)return setErr(`You only have ${have} in that size.`);
+    if(f.kind==="sold"&&!n(f.amount))return setErr("Add the total they paid.");
+    if(f.kind==="gifted"&&!f.who.trim())return setErr("Add who got it, so you can follow up.");
+    const id=uid(),date=f.date||todayStr(),who=f.who.trim();
+    let custId="";
+    if(f.kind==="sold"&&who){const list=store.get("cdot_customers",[]),hit=list.find(c=>c.name.toLowerCase()===who.toLowerCase());custId=hit?hit.id:uid();if(!hit)store.set("cdot_customers",[{id:custId,name:who,contact:"",size:f.size,source:"",emailOk:false,nextStep:"",nextDate:"",notes:"",added:date},...list]);}
+    if(!past&&!pre)setStock(ks=>ks.map(k=>k.id===cItem.id?{...k,sizes:{...k.sizes,[f.size]:String(out?have-q:have+q)}}:k));
+    setLog(l=>[{id,date,kind:f.kind,itemId:cItem.id,item:cItem.name,size:f.size,qty:q,cost:n(cItem.cost)*q,amount:f.kind==="sold"?n(f.amount):0,paid:f.kind==="sold"?f.paid:"",who,custId,campaign:f.kind==="sold"?f.campaign:"",get:f.kind==="sold"&&!past?f.get:"",sent:false,expect:f.kind==="gifted"?f.expect.trim():"",posted:false,past},...l]);
+    if(f.kind==="sold"&&!past)store.set("money",[{id:uid(),cdotId:id,date,type:"Income",description:`C DOT: ${cItem.name} (${f.size}) x${q}`,amount:f.amount,category:"C DOT",stream:"C DOT"},...store.get("money",[])]);
     close();
   };
+  const undoMove=e=>{
+    const it=stock.find(k=>k.id===e.itemId),have=n(((it||{}).sizes||{})[e.size]);
+    if(e.kind==="restock"&&it&&have<e.qty)return window.alert("Some of those pieces are already gone, so this restock can't be undone. Edit the item's count instead.");
+    if(!window.confirm(`Undo this ${CDOT_KINDS[e.kind].l.toLowerCase()} entry?${e.past?"":" The count goes back to what it was."}${e.kind==="sold"&&!e.past?" Its income comes out of Money too.":""}`))return;
+    if(!e.past&&!(e.get==="pre"&&!e.sent)&&it)setStock(ks=>ks.map(k=>k.id===e.itemId?{...k,sizes:{...k.sizes,[e.size]:String(e.kind==="restock"?have-e.qty:have+e.qty)}}:k));
+    if(e.kind==="sold")store.set("money",store.get("money",[]).filter(m=>m.cdotId!==e.id));
+    setLog(l=>l.filter(x=>x.id!==e.id));
+  };
+  const flipPosted=id=>setLog(l=>l.map(x=>x.id===id?{...x,posted:!x.posted}:x));
 
   const photoTo=setter=>async e=>{
     const f=e.target.files&&e.target.files[0];if(!f)return;setUploading(true);
@@ -1242,6 +1269,11 @@ function InventoryTab(){
   const collected=sales.filter(s=>s.paidDate);
   const sum=(l,f)=>l.reduce((s,x)=>s+n(f(x)),0);
   const units=sum(stock,stockQty);
+  const ofKind=k=>log.filter(e=>e.kind===k),sold=ofKind("sold"),gifts=ofKind("gifted"),samples=ofKind("sample");
+  const qtyOf=l=>sum(l,e=>e.qty),cMade=sum(sold,e=>e.amount),cCost=sum(sold,e=>e.cost)+sum(gifts,e=>e.cost);
+  const giftsNow=qtyOf(gifts.filter(e=>!e.past&&!e.closed)),cap=n(giftCap);
+  const sizeRank=STOCK_SIZES.map(z=>[z,qtyOf(sold.filter(e=>e.size===z))]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);
+  const shownLog=log.filter(e=>!logKind||e.kind===logKind).slice().sort((a,b)=>(b.date||"").localeCompare(a.date||""));
 
   const accent=C.mintDeep,mid=C.mintMed;
   const cards=min=>({display:"grid",gridTemplateColumns:`repeat(auto-fill,minmax(min(${min}px,100%),1fr))`,gap:14});
@@ -1257,10 +1289,10 @@ function InventoryTab(){
 
   return <div>
     <datalist id="hq-artist-names">{[...new Set(artistNames)].map(x=><option key={x} value={x}/>)}</datalist>
-    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
+    {!only&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
       <SecTitle color={accent} style={{marginBottom:0}}>Inventory 🏷</SecTitle>
-      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{[["artworks","Artworks"],["sales","Sales + Payouts"],["cdot","C DOT Stock"]].map(([id,l])=><button key={id} onClick={()=>setSection(id)} style={{padding:"7px 16px",borderRadius:20,border:`2px solid ${mid}`,background:section===id?mid:"transparent",color:section===id?"#fff":accent,fontWeight:800,fontSize:12,letterSpacing:"0.06em",cursor:"pointer",fontFamily:"'Barlow Condensed',sans-serif",textTransform:"uppercase"}}>{l}</button>)}</div>
-    </div>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{[["artworks","Artworks"],["sales","Sales + Payouts"]].map(([id,l])=><button key={id} onClick={()=>setSection(id)} style={{padding:"7px 16px",borderRadius:20,border:`2px solid ${mid}`,background:section===id?mid:"transparent",color:section===id?"#fff":accent,fontWeight:800,fontSize:12,letterSpacing:"0.06em",cursor:"pointer",fontFamily:"'Barlow Condensed',sans-serif",textTransform:"uppercase"}}>{l}</button>)}</div>
+    </div>}
 
     {section==="artworks"&&<div>
       <div style={stats}>{[Stat("Available",avail.length,`${fmtK(sum(avail,a=>a.price))} total price`,C.mint),Stat("Your share if sold",fmtK(sum(avail,a=>n(a.price)*(1-n(a.artistPct)/100))),"after artists are paid",C.gold),Stat("On hold",arts.filter(a=>a.status==="On Hold").length,"waiting on a yes",C.yellow),Stat("Not offered yet",avail.filter(a=>!(a.offered||[]).length).length,"available, no collector contacted",C.lav)]}</div>
@@ -1302,14 +1334,40 @@ function InventoryTab(){
     </div>}
 
     {section==="cdot"&&<div>
-      <div style={stats}>{[Stat("Pieces in stock",units,`${stock.length} item${stock.length===1?"":"s"}`,C.mint),Stat("Worth at full price",fmtK(sum(stock,k=>stockQty(k)*n(k.price))),"if it all sells",C.gold),Stat("Sold out",stock.filter(k=>!stockQty(k)).length,"restock or retire",C.rose)]}</div>
-      <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:16}}><Btn color={mid} onClick={()=>openStock()}>+ Add Item</Btn><span style={{fontSize:12,color:"#666",flex:"1 1 260px"}}>Record Sale lowers the count and logs the income. Orders from your C DOT site don't come in on their own, so record those here too.</span></div>
+      <div style={stats}>{[Stat("In stock",units,`${fmtK(sum(stock,k=>stockQty(k)*n(k.price)))} at full price`,C.mint),Stat("Sold",qtyOf(sold),`${fmtK(cMade)} in sales`,C.gold),Stat("Gifted",qtyOf(gifts),`cost you ${fmtK(sum(gifts,e=>e.cost))}`,C.rose),Stat("Samples",qtyOf(samples),"for trying on",C.lav),Stat("You kept",(cMade<cCost?"-":"")+fmtK(Math.abs(cMade-cCost)),"after making sold + gifted pieces",C.yellow)]}</div>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:16}}><Btn color={mid} onClick={()=>openStock()}>+ Add Item</Btn><span style={{fontSize:12,color:"#666",flex:"1 1 260px"}}>Add each color as its own item. Every piece is sold, gifted, a sample, or in stock. Square and website sales don't come in on their own, so record those here too.</span></div>
       {!stock.length&&empty("No C DOT items yet. Count what you have and add it here.")}
-      <div style={cards(290)}>{stock.map(k=>{const q=stockQty(k);return <Card key={k.id} style={{padding:16}}>
+      <div style={cards(290)}>{stock.map(k=>{const q=stockQty(k),mine=log.filter(e=>e.itemId===k.id),c=x=>qtyOf(mine.filter(e=>e.kind===x));return <Card key={k.id} style={{padding:16}}>
         <div style={{display:"flex",gap:12,cursor:"pointer"}} onClick={()=>openStock(k)}>{thumb(k.photo,k.name)}<div style={{minWidth:0}}><div style={{fontWeight:700,fontSize:15,overflowWrap:"anywhere"}}>{k.name}</div><div style={{fontSize:14,fontWeight:700,color:accent,margin:"4px 0"}}>{n(k.price)?fmtK(k.price):"Price not set"}</div><div style={{fontSize:12,fontWeight:700,color:q?C.charcoal:"#B03030"}}>{q?`${q} in stock`:"Sold out"}</div></div></div>
-        <div style={{display:"flex",gap:6,flexWrap:"wrap",margin:"12px 0"}}>{STOCK_SIZES.filter(z=>(k.sizes||{})[z]!==undefined&&k.sizes[z]!=="").map(z=><span key={z} style={{background:n(k.sizes[z])?C.mint:C.lgray,borderRadius:8,padding:"3px 9px",fontSize:12,fontWeight:700}}>{z}: {n(k.sizes[z])}</span>)}</div>
-        {q>0&&<Btn sm color={mid} onClick={()=>openCSale(k)}>Record Sale</Btn>}
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",margin:"12px 0 8px"}}>{STOCK_SIZES.filter(z=>(k.sizes||{})[z]!==undefined&&k.sizes[z]!=="").map(z=><span key={z} style={{background:n(k.sizes[z])?C.mint:C.lgray,borderRadius:8,padding:"3px 9px",fontSize:12,fontWeight:700}}>{z}: {n(k.sizes[z])}</span>)}</div>
+        <div style={{fontSize:12,color:"#666",marginBottom:12}}>{c("sold")} sold, {c("gifted")} gifted, {c("sample")} sample{c("sample")===1?"":"s"}</div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{["sold","gifted","sample","restock"].map(x=><Btn key={x} sm outline={x!=="sold"} color={x==="sold"?mid:accent} onClick={()=>openMove(k,x)}>{CDOT_KINDS[x].btn}</Btn>)}</div>
       </Card>;})}</div>
+
+      {stock.length>0&&<div style={{...cards(300),marginTop:22,alignItems:"start"}}>
+        <Card style={{padding:16}}>
+          <SecTitle color={accent} style={{marginBottom:8}}>Gift List</SecTitle>
+          <div style={{display:"flex",alignItems:"center",gap:8,fontSize:13,marginBottom:10,flexWrap:"wrap"}}><span style={{fontWeight:700,color:giftsNow>cap?"#B03030":C.charcoal}}>{giftsNow} given this drop. Limit:</span><Inp type="number" value={giftCap} onChange={setGiftCap} style={{width:64}}/></div>
+          {giftsNow>=cap&&giftsNow>0&&<div style={{background:C.rose,borderRadius:8,padding:"8px 11px",fontSize:12,fontWeight:600,marginBottom:10}}>{giftsNow>cap?"You're over your gift limit.":"You've hit your gift limit."} The next piece should be a sale.</div>}
+          {!gifts.length&&<div style={{fontSize:13,color:C.gray}}>No gifts logged yet. Tap Gift on any item.</div>}
+          {gifts.map(e=><div key={e.id} style={{borderTop:`1px solid ${C.lgray}`,padding:"10px 0",fontSize:13}}>
+            <div style={{fontWeight:700,overflowWrap:"anywhere"}}>{e.who}</div>
+            <div style={{fontSize:12,color:"#666",lineHeight:1.5,overflowWrap:"anywhere"}}>{e.item} ({e.size}){e.qty>1?` x${e.qty}`:""}, {fmtDate(e.date)}{e.expect&&<div>Agreed: {e.expect}</div>}</div>
+            <label style={{display:"inline-flex",alignItems:"center",gap:7,fontSize:12,fontWeight:700,marginTop:5,cursor:"pointer",color:e.posted?accent:C.charcoal}}><input type="checkbox" checked={!!e.posted} onChange={()=>flipPosted(e.id)}/>{e.posted?"They posted it":"Not posted yet"}</label>
+          </div>)}
+          {gifts.some(e=>!e.past&&!e.closed)&&<button onClick={()=>{if(window.confirm("Start a new drop? Your gift count goes back to 0. The history stays."))setLog(l=>l.map(x=>x.kind==="gifted"?{...x,closed:true}:x));}} style={{background:"none",border:"none",padding:"6px 0 0",color:accent,fontSize:12,fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>Start a new drop</button>}
+        </Card>
+        <Card style={{padding:16}}>
+          <SecTitle color={accent} style={{marginBottom:8}}>History</SecTitle>
+          {sizeRank.length>0&&<div style={{background:C.gold,borderRadius:8,padding:"8px 11px",fontSize:12,marginBottom:10}}><b>Sizes sold:</b> {sizeRank.map(([z,q])=>`${z} (${q})`).join(", ")}</div>}
+          <Sel value={logKind} onChange={setLogKind} options={[{v:"",l:"Everything"},...Object.entries(CDOT_KINDS).map(([v,x])=>({v,l:x.l}))]} style={{marginBottom:8}}/>
+          {!shownLog.length&&<div style={{fontSize:13,color:C.gray}}>Nothing here yet.</div>}
+          <div style={{maxHeight:420,overflowY:"auto"}}>{shownLog.map(e=><div key={e.id} style={{borderTop:`1px solid ${C.lgray}`,padding:"9px 0",display:"flex",gap:10,justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div style={{minWidth:0,fontSize:13}}><StatusTag status={CDOT_KINDS[e.kind].l} colors={{[CDOT_KINDS[e.kind].l]:CDOT_KINDS[e.kind].c}}/> <b style={{overflowWrap:"anywhere"}}>{e.item} ({e.size}) x{e.qty}</b><div style={{fontSize:12,color:"#666",overflowWrap:"anywhere"}}>{[fmtDate(e.date),e.kind==="sold"?`${fmtMoney(e.amount)} by ${e.paid}`:"",e.get==="pre"&&!e.sent?"preorder":"",e.who].filter(Boolean).join(", ")}</div></div>
+            <button onClick={()=>undoMove(e)} style={{background:"none",border:"none",cursor:"pointer",color:"#B03030",fontSize:12,fontWeight:700,padding:"2px 4px",flexShrink:0}}>Undo</button>
+          </div>)}</div>
+        </Card>
+      </div>}
     </div>}
 
     <Modal open={modal==="art"} onClose={close} title={editId?"Edit Artwork":"New Artwork"} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
@@ -1341,18 +1399,364 @@ function InventoryTab(){
 
     <Modal open={modal==="stock"} onClose={close} title={editId?"Edit C DOT Item":"New C DOT Item"} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
       {photoField(kForm,setKForm)}
-      <div><Lbl>Item</Lbl><Inp value={kForm.name} onChange={K("name")} placeholder="e.g. logo hoodie, pink"/></div>
+      <div><Lbl>Item</Lbl><Inp value={kForm.name} onChange={K("name")} placeholder="e.g. Art Dealer Hoodie, Concrete"/></div>
       <div style={two}><div><Lbl>Price ($)</Lbl><Inp type="number" value={kForm.price} onChange={K("price")}/></div><div><Lbl>Cost to make ($)</Lbl><Inp type="number" value={kForm.cost} onChange={K("cost")}/></div></div>
       <div><Lbl>How many of each size</Lbl><div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>{STOCK_SIZES.map(z=><div key={z}><div style={{fontSize:11,fontWeight:700,marginBottom:3}}>{z}</div><Inp type="number" value={(kForm.sizes||{})[z]||""} onChange={v=>setKForm(f=>({...f,sizes:{...f.sizes,[z]:v}}))} placeholder="0"/></div>)}</div></div>
       <div><Lbl>Notes</Lbl><Txta value={kForm.notes} onChange={K("notes")} rows={2}/></div>
       {foot(saveStock,delStock)}
     </div></Modal>
 
-    <Modal open={modal==="csale"} onClose={close} title={`Sell ${(cItem||{}).name||""}`} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
-      <div style={two}><div><Lbl>Size</Lbl><Sel value={cForm.size} onChange={v=>setCForm(f=>({...f,size:v}))} options={STOCK_SIZES.filter(z=>n(((cItem||{}).sizes||{})[z])>0).map(z=>({v:z,l:`${z} (${cItem.sizes[z]} left)`}))}/></div><div><Lbl>How many</Lbl><Inp type="number" value={cForm.qty} onChange={v=>setCForm(f=>({...f,qty:v,amount:String(n(v)*n((cItem||{}).price))}))}/></div></div>
-      <div style={two}><div><Lbl>Total paid ($)</Lbl><Inp type="number" value={cForm.amount} onChange={v=>setCForm(f=>({...f,amount:v}))}/></div><div><Lbl>Date</Lbl><Inp type="date" value={cForm.date} onChange={v=>setCForm(f=>({...f,date:v}))}/></div></div>
-      {foot(saveCSale,null,"Record Sale")}
+    <Modal open={modal==="cmove"} onClose={close} title={`${CDOT_KINDS[cForm.kind].btn}: ${(cItem||{}).name||""}`} color={accent}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      {cForm.kind!=="restock"&&<label style={{display:"flex",gap:9,alignItems:"flex-start",fontSize:13,cursor:"pointer",background:C.cream,borderRadius:8,padding:"9px 12px"}}><input type="checkbox" checked={cForm.past} onChange={e=>{const v=e.target.checked;setCForm(f=>({...f,past:v,size:""}));}} style={{marginTop:3}}/><span><b>This was from an earlier drop.</b> {cForm.kind==="sold"?"Saves it to your history without changing your count or Money.":"Saves it to your history without changing your count."}</span></label>}
+      <div style={two}><div><Lbl>Size</Lbl><Sel value={cForm.size} onChange={v=>setCForm(f=>({...f,size:v}))} options={STOCK_SIZES.filter(z=>cForm.past||cForm.get==="pre"||cForm.kind==="restock"||n(((cItem||{}).sizes||{})[z])>0).map(z=>({v:z,l:cForm.past||cForm.get==="pre"?z:`${z} (${n(((cItem||{}).sizes||{})[z])} ${cForm.kind==="restock"?"now":"left"})`}))}/></div><div><Lbl>How many</Lbl><Inp type="number" value={cForm.qty} onChange={v=>setCForm(f=>({...f,qty:v,amount:f.kind==="sold"?String(n(v)*n((cItem||{}).price)):f.amount}))}/></div></div>
+      {cForm.kind==="sold"&&<div style={two}><div><Lbl>Total paid, before tax ($)</Lbl><Inp type="number" value={cForm.amount} onChange={v=>setCForm(f=>({...f,amount:v}))}/></div><div><Lbl>How they paid</Lbl><Sel value={cForm.paid} onChange={v=>setCForm(f=>({...f,paid:v||"Other"}))} options={CDOT_PAID}/></div></div>}
+      {cForm.kind==="sold"&&<div style={two}>{!cForm.past&&<div><Lbl>How they get it</Lbl><Sel value={cForm.get} onChange={v=>setCForm(f=>({...f,get:v||"took",size:""}))} options={[{v:"took",l:"Took it with them"},{v:"ship",l:"Needs shipping"},{v:"pre",l:"Preorder, not made yet"}]}/></div>}<div><Lbl>Campaign (optional)</Lbl><Sel value={cForm.campaign} onChange={v=>setCForm(f=>({...f,campaign:v}))} options={[{v:"",l:"None"},...camps.map(c=>({v:c.id,l:c.name}))]}/></div></div>}
+      {cForm.kind!=="restock"&&<div><Lbl>{cForm.kind==="gifted"?"Who got it":cForm.kind==="sold"?"Buyer (optional)":"Where it's kept (optional)"}</Lbl><input list={cForm.kind==="sold"?"cdot-customers":undefined} value={cForm.who} onChange={e=>{const v=e.target.value;setCForm(f=>({...f,who:v}));}} placeholder={cForm.kind==="gifted"?"Name or handle":cForm.kind==="sold"?"Customer's name":"e.g. gallery rack"} style={{border:"1.5px solid rgba(0,0,0,0.1)",borderRadius:8,padding:"7px 11px",fontSize:13,width:"100%",background:C.white,fontFamily:"inherit",boxSizing:"border-box"}}/><datalist id="cdot-customers">{custs.map(c=><option key={c.id} value={c.name}/>)}</datalist>{cForm.kind==="sold"&&<div style={{fontSize:12,color:"#666",marginTop:4}}>New names are added to Customers for you.</div>}</div>}
+      {cForm.kind==="gifted"&&<div><Lbl>What they agreed to (optional)</Lbl><Inp value={cForm.expect} onChange={v=>setCForm(f=>({...f,expect:v}))} placeholder="e.g. one Instagram post"/></div>}
+      <div><Lbl>Date</Lbl><Inp type="date" value={cForm.date} onChange={v=>setCForm(f=>({...f,date:v}))}/></div>
+      {foot(saveMove,null,"Save")}
     </div></Modal>
+  </div>;
+}
+
+// ── C DOT TAB (drops, stock, Instagram grid) ──────────
+const DROP_STATUSES=["Planning","Preorder open","In production","Shipping","Done"];
+const DROP_STATUS_COLORS={"Planning":C.yellow,"Preorder open":C.pink,"In production":C.peach,"Shipping":C.blue,"Done":C.mint};
+const DROP_STEPS=[["cost","Final cost per piece confirmed with production"],["min","Minimum order and turnaround time confirmed"],["sample","Samples in hand and checked for fit"],["size","Size chart measured from the samples"],["photo","Photos and try-on videos shot"],["page","Product page live with price, ship date and late-order policy"],["test","Test order placed on a phone"],["posts","Posts planned in the Instagram grid"],["email","Early access email written for the list"],["gift","Gift list chosen, within the limit"]];
+const num=v=>Number(v)||0;
+// Break-even uses the planned mix of items. Preorders only pay for pieces that sell; stock drops pay for every piece up front.
+const dropMath=d=>{
+  const items=(d.items||[]).filter(i=>num(i.qty)>0),pieces=items.reduce((s,i)=>s+num(i.qty),0);
+  const sales=items.reduce((s,i)=>s+num(i.qty)*num(i.price),0),make=items.reduce((s,i)=>s+num(i.qty)*num(i.cost),0);
+  const fees=sales*num(d.fee)/100,ship=pieces*num(d.ship),avgCost=pieces?make/pieces:0;
+  const gifts=num(d.gifts)*avgCost,other=(d.costs||[]).reduce((s,c)=>s+num(c.amount),0);
+  const each=pieces?(sales-fees-ship)/pieces:0,pre=d.mode!=="stock";
+  const fixed=other+gifts+(pre?0:make),per=pre?each-avgCost:each;
+  return{pieces,sales,make,fees,ship,gifts,other,profit:sales-fees-ship-make-gifts-other,even:per>0?Math.ceil(fixed/per-1e-9):null,upfront:fixed,missing:items.some(i=>!num(i.cost)||!num(i.price))};
+};
+const money0=v=>(v<0?"-":"")+fmtK(Math.abs(v));
+
+function CdotTab(){
+  const [sec,setSec]=useState("drops");
+  return <div>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
+      <SecTitle color={C.charcoal} icon={false} style={{marginBottom:0,fontSize:26}}>C DOT.</SecTitle>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{[["drops","Drops"],["production","Production"],["stock","Stock"],["orders","Orders"],["customers","Customers"],["campaigns","Campaigns"],["grid","Instagram"]].map(([id,l])=><button key={id} onClick={()=>setSec(id)} style={{padding:"8px 16px",borderRadius:20,border:`2px solid ${C.charcoal}`,background:sec===id?C.charcoal:"transparent",color:sec===id?"#fff":C.charcoal,fontWeight:800,fontSize:13,letterSpacing:"0.06em",cursor:"pointer",fontFamily:"'Barlow Condensed',sans-serif",textTransform:"uppercase"}}>{l}</button>)}</div>
+    </div>
+    {sec==="drops"&&<CdotDrops/>}
+    {sec==="stock"&&<InventoryTab key="cdot" only="cdot"/>}
+    {sec==="production"&&<CdotProduction/>}
+    {sec==="orders"&&<CdotOrders/>}
+    {sec==="customers"&&<CdotCustomers/>}
+    {sec==="campaigns"&&<CdotCampaigns/>}
+    {sec==="grid"&&<CdotGrid/>}
+  </div>;
+}
+
+function CdotDrops(){
+  const [drops,setDrops]=useState(()=>store.get("cdot_drops",[]));
+  const [form,setForm]=useState(null);
+  const [err,setErr]=useState("");
+  useEffect(()=>{if(store.get("cdot_drops",null)!==null||drops.length)store.set("cdot_drops",drops);},[drops]);
+  const blankItem=()=>({id:uid(),name:"",price:"",cost:"",qty:""});
+  const open=d=>{setErr("");if(d)return setForm(JSON.parse(JSON.stringify(d)));
+    const st=store.get("inv_cdot",[]).map(k=>({id:uid(),name:k.name,price:k.price||"",cost:k.cost||"",qty:""}));
+    setForm({id:"",name:"",status:"Planning",mode:"preorder",opens:"",closes:"",shipBy:"",items:st.length?st:[blankItem()],costs:[{id:uid(),name:"Samples",amount:""},{id:uid(),name:"Photos and video",amount:""},{id:uid(),name:"Packaging",amount:""}],fee:"3",ship:"",gifts:"",emailGoal:"300",emails:"",steps:{},notes:""});};
+  const save=()=>{
+    if(!form.name.trim())return setErr("Give the drop a name.");
+    if(form.opens&&form.closes&&form.closes<form.opens)return setErr("The closing date is before the opening date.");
+    if(form.closes&&form.shipBy&&form.shipBy<form.closes)return setErr("The ship date is before the drop closes.");
+    if(form.id)setDrops(ds=>ds.map(d=>d.id===form.id?{...form,steps:d.steps||{}}:d));else setDrops(ds=>[{...form,id:uid(),added:todayStr()},...ds]);
+    setForm(null);
+  };
+  const del=()=>{if(!window.confirm("Delete this drop plan?"))return;setDrops(ds=>ds.filter(d=>d.id!==form.id));setForm(null);};
+  const step=(id,k)=>setDrops(ds=>ds.map(d=>d.id===id?{...d,steps:{...(d.steps||{}),[k]:!(d.steps||{})[k]}}:d));
+  const F=k=>v=>setForm(f=>({...f,[k]:v}));
+  const row=(list,id,k,v)=>setForm(f=>({...f,[list]:f[list].map(x=>x.id===id?{...x,[k]:v}:x)}));
+  const rm=(list,id)=>setForm(f=>({...f,[list]:f[list].filter(x=>x.id!==id)}));
+  const two={display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12};
+  const Results=({d})=>{const m=dropMath(d),box=(l,v,sub,bg)=><div key={l} style={{background:bg,borderRadius:10,padding:"10px 12px"}}><div style={{fontSize:12,fontWeight:700}}>{l}</div><div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:24}}>{v}</div><div style={{fontSize:12,color:"#555"}}>{sub}</div></div>;
+    if(!m.pieces)return <div style={{fontSize:13,color:"#666"}}>Add how many of each item to see your numbers.</div>;
+    return <div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:8}}>
+        {box("Break even at",m.even===null?"Never":`${m.even} pieces`,m.even===null?"each piece loses money":m.even>m.pieces?"more than you're making":`of ${m.pieces} planned`,m.even===null||m.even>m.pieces?C.rose:C.mint)}
+        {box("Cash you need first",money0(m.upfront),d.mode==="stock"?"production and other costs":"before preorder money comes in",C.gold)}
+        {box("Sales if all sell",money0(m.sales),`${m.pieces} pieces`,C.lgray)}
+        {box("Profit if all sell",money0(m.profit),"after every cost here",m.profit<0?C.rose:C.mint)}
+      </div>
+      {m.missing&&<div style={{background:C.yellow,borderRadius:8,padding:"8px 11px",fontSize:12,fontWeight:700,marginTop:8}}>An item is missing its price or cost, so these numbers aren't right yet.</div>}
+      {(d.items||[]).filter(i=>num(i.qty)&&num(i.cost)&&num(i.price)&&num(i.price)<num(i.cost)*2.5).map(i=><div key={i.id} style={{fontSize:12,fontWeight:600,color:"#B03030",marginTop:8}}>{i.name||"An item"}: {fmtMoney(i.price)} is close to its {fmtMoney(i.cost)} cost. Raise the price or lower the cost.</div>)}
+    </div>;};
+  return <div>
+    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:16}}><Btn color={C.charcoal} onClick={()=>open()}>+ Plan a Drop</Btn><span style={{fontSize:13,color:"#555",flex:"1 1 240px"}}>Work out the numbers here before you spend or announce anything.</span></div>
+    {!drops.length&&<div style={{padding:36,textAlign:"center",color:"#666",fontSize:14}}>No drops planned yet. Start with your next preorder.</div>}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(380px,100%),1fr))",gap:16,alignItems:"start"}}>{drops.map(d=>{const done=DROP_STEPS.filter(([k])=>(d.steps||{})[k]).length;return <Card key={d.id} style={{padding:18}}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start",marginBottom:10}}><div style={{minWidth:0}}><div style={{fontWeight:700,fontSize:17,overflowWrap:"anywhere"}}>{d.name}</div><div style={{fontSize:12,color:"#555",marginTop:3,lineHeight:1.5}}>{d.opens?`Opens ${fmtDate(d.opens)}`:"Opening date not set"}{d.closes&&`, closes ${fmtDate(d.closes)}`}<br/>{d.shipBy?`Ships by ${fmtDate(d.shipBy)}`:"Ship date not set"}</div></div><StatusTag status={d.status} colors={DROP_STATUS_COLORS}/></div>
+      <Results d={d}/>
+      <div style={{margin:"14px 0"}}><div style={{fontSize:12,fontWeight:700,marginBottom:4}}>Email list: {num(d.emails)} of {num(d.emailGoal)}</div><ProgressBar val={num(d.emails)} max={num(d.emailGoal)} color={C.charcoal}/></div>
+      <div style={{fontSize:12,fontWeight:700,marginBottom:4}}>Launch checklist: {done} of {DROP_STEPS.length}</div>
+      {DROP_STEPS.map(([k,l])=>{const on=!!(d.steps||{})[k];return <label key={k} style={{display:"flex",gap:9,alignItems:"flex-start",fontSize:13,padding:"5px 0",cursor:"pointer",color:on?"#777":C.charcoal,textDecoration:on?"line-through":"none"}}><input type="checkbox" checked={on} onChange={()=>step(d.id,k)} style={{marginTop:3}}/>{l}</label>;})}
+      <div style={{marginTop:12}}><Btn sm outline color={C.charcoal} onClick={()=>open(d)}>Edit Plan</Btn></div>
+    </Card>;})}</div>
+    {form&&<Modal open onClose={()=>setForm(null)} title={form.id?"Edit Drop":"Plan a Drop"} color={C.charcoal}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={two}><div><Lbl>Drop name</Lbl><Inp value={form.name} onChange={F("name")} placeholder="e.g. Drop Two"/></div><div><Lbl>Status</Lbl><Sel value={form.status} onChange={v=>F("status")(v||"Planning")} options={DROP_STATUSES}/></div></div>
+      <div><Lbl>How it works</Lbl><Sel value={form.mode} onChange={v=>F("mode")(v||"preorder")} options={[{v:"preorder",l:"Preorder: make only what sells"},{v:"stock",l:"Stock: make everything first"}]}/></div>
+      <div style={two}><div><Lbl>Opens</Lbl><Inp type="date" value={form.opens} onChange={F("opens")}/></div><div><Lbl>Closes</Lbl><Inp type="date" value={form.closes} onChange={F("closes")}/></div></div>
+      <div style={two}><div><Lbl>Ships by</Lbl><Inp type="date" value={form.shipBy} onChange={F("shipBy")}/></div><div><Lbl>Pieces to gift</Lbl><Inp type="number" value={form.gifts} onChange={F("gifts")} placeholder="0"/></div></div>
+      <div><Lbl>Items</Lbl>{form.items.map(i=><div key={i.id} style={{background:"#F6F6F6",borderRadius:10,padding:10,marginBottom:8}}>
+        <div style={{display:"flex",gap:8,marginBottom:8}}><Inp value={i.name} onChange={v=>row("items",i.id,"name",v)} placeholder="Item and color"/><button aria-label="Remove item" onClick={()=>rm("items",i.id)} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#777",padding:"0 6px"}}>×</button></div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:8}}>{[["price","Price ($)"],["cost","Cost ($)"],["qty","How many"]].map(([k,l])=><label key={k} style={{fontSize:12,fontWeight:700}}>{l}<Inp type="number" value={i[k]} onChange={v=>row("items",i.id,k,v)} style={{marginTop:3}}/></label>)}</div></div>)}
+        <Btn sm outline color={C.charcoal} onClick={()=>setForm(f=>({...f,items:[...f.items,blankItem()]}))}>+ Item</Btn></div>
+      <div><Lbl>Other costs</Lbl>{form.costs.map(c=><div key={c.id} style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) 100px 30px",gap:8,marginBottom:6}}><Inp value={c.name} onChange={v=>row("costs",c.id,"name",v)} placeholder="e.g. ads"/><Inp type="number" value={c.amount} onChange={v=>row("costs",c.id,"amount",v)} placeholder="$"/><button aria-label="Remove cost" onClick={()=>rm("costs",c.id)} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#777"}}>×</button></div>)}
+        <Btn sm outline color={C.charcoal} onClick={()=>setForm(f=>({...f,costs:[...f.costs,{id:uid(),name:"",amount:""}]}))}>+ Cost</Btn></div>
+      <div style={two}><div><Lbl>Card fees (%)</Lbl><Inp type="number" value={form.fee} onChange={F("fee")}/></div><div><Lbl>Shipping you pay, each ($)</Lbl><Inp type="number" value={form.ship} onChange={F("ship")} placeholder="0"/></div></div>
+      <div style={two}><div><Lbl>Emails on the list now</Lbl><Inp type="number" value={form.emails} onChange={F("emails")} placeholder="0"/></div><div><Lbl>Email goal</Lbl><Inp type="number" value={form.emailGoal} onChange={F("emailGoal")}/></div></div>
+      <Results d={form}/>
+      <div><Lbl>Notes</Lbl><Txta value={form.notes} onChange={F("notes")} rows={2}/></div>
+      <div style={{fontSize:12,color:"#B03030",fontWeight:700,minHeight:18}}>{err}</div>
+      <div style={{display:"flex",gap:10,justifyContent:"space-between",flexWrap:"wrap"}}><div>{form.id&&<Btn outline sm color="#D06060" onClick={del}>Delete</Btn>}</div><div style={{display:"flex",gap:10}}><Btn outline sm color={C.gray} onClick={()=>setForm(null)}>Cancel</Btn><Btn color={C.charcoal} onClick={save}>Save Drop</Btn></div></div>
+    </div></Modal>}
+  </div>;
+}
+
+// Small building blocks shared by the C DOT sections
+const useSaved=(key,def=[])=>{const [v,setV]=useState(()=>store.get(key,def));const first=useRef(true);useEffect(()=>{if(first.current){first.current=false;return;}store.set(key,v);},[v]);return[v,setV];};
+const cdTwo={display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12};
+const cdCards={display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(300px,100%),1fr))",gap:14,alignItems:"start"};
+const cdStats={display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(135px,1fr))",gap:10,marginBottom:18};
+const CdStat=({l,v,sub,bg})=><div style={{background:bg,borderRadius:12,padding:"12px 14px"}}><div style={{fontSize:12,fontWeight:700}}>{l}</div><div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:26,overflowWrap:"anywhere"}}>{v}</div><div style={{fontSize:12,color:"#555"}}>{sub}</div></div>;
+const CdEmpty=({children})=><div style={{padding:36,textAlign:"center",color:"#666",fontSize:14,lineHeight:1.5}}>{children}</div>;
+const CdFoot=({err,onDel,onCancel,onSave})=><div><div style={{fontSize:12,color:"#B03030",fontWeight:700,minHeight:18}}>{err}</div><div style={{display:"flex",gap:10,justifyContent:"space-between",flexWrap:"wrap"}}><div>{onDel&&<Btn outline sm color="#D06060" onClick={onDel}>Delete</Btn>}</div><div style={{display:"flex",gap:10}}><Btn outline sm color={C.gray} onClick={onCancel}>Cancel</Btn><Btn color={C.charcoal} onClick={onSave}>Save</Btn></div></div></div>;
+const cdSold=()=>store.get("inv_cdot_log",[]).filter(e=>e.kind==="sold");
+const cdToMake=log=>{const o={};log.filter(e=>e.get==="pre"&&!e.sent).forEach(e=>{const k=e.item;o[k]=o[k]||{};o[k][e.size]=(o[k][e.size]||0)+e.qty;});return Object.entries(o).map(([k,z])=>`${k}: ${STOCK_SIZES.filter(x=>z[x]).map(x=>`${x} ${z[x]}`).join(", ")}`);};
+
+// PRODUCTION: payments go to Money as expenses, and a finished run fills your stock once.
+const RUN_STAGES=["Getting quotes","Sampling","Approved","In production","On the way","Received"];
+const RUN_COLORS={"Getting quotes":C.lgray,"Sampling":C.lav,"Approved":C.yellow,"In production":C.peach,"On the way":C.blue,"Received":C.mint};
+const runPieces=x=>(x.lines||[]).reduce((s,l)=>s+stockQty(l),0);
+function CdotProduction(){
+  const [runs,setRuns]=useSaved("cdot_runs");
+  const [form,setForm]=useState(null),[err,setErr]=useState("");
+  const items=store.get("inv_cdot",[]),make=cdToMake(cdSold()),live=runs.filter(x=>x.stage!=="Received"),late=live.filter(x=>x.due&&x.due<todayStr());
+  const owed=runs.reduce((s,x)=>s+(x.depositPaid?0:num(x.deposit))+(x.balancePaid?0:num(x.balance)),0);
+  const F=k=>v=>setForm(f=>({...f,[k]:v}));
+  const line=()=>({id:uid(),itemId:"",sizes:{}});
+  const open=x=>{setErr("");setForm(x?JSON.parse(JSON.stringify(x)):{id:"",name:"",maker:"",contact:"",stage:"Getting quotes",ordered:"",due:"",deposit:"",depositPaid:"",balance:"",balancePaid:"",lines:[line()],notes:"",stocked:false});};
+  const money=(x,gone)=>{const next=store.get("money",[]).filter(e=>e.runId!==x.id);if(!gone)[["deposit","depositPaid"],["balance","balancePaid"]].forEach(([a,d])=>{if(x[d]&&num(x[a])>0)next.unshift({id:x.id+"_"+a,runId:x.id,date:x[d],type:"Expense",description:`C DOT production ${a}: ${x.name}`,amount:x[a],category:"C DOT production"});});store.set("money",next);};
+  const save=()=>{if(!form.name.trim())return setErr("Name this run, like Drop Two hoodies.");const rec={...form,id:form.id||uid()};if(form.id)setRuns(rs=>rs.map(x=>x.id===rec.id?rec:x));else setRuns(rs=>[rec,...rs]);money(rec);setForm(null);};
+  const del=()=>{if(!window.confirm("Delete this run? Its payments come out of Money. Any stock it added stays."))return;money(form,true);setRuns(rs=>rs.filter(x=>x.id!==form.id));setForm(null);};
+  const toStock=x=>{
+    const good=(x.lines||[]).filter(l=>stockQty(l)>0&&items.some(k=>k.id===l.itemId));
+    if(!good.length)return window.alert("Pick an item and how many of each size came in first.");
+    if(!window.confirm(`Add ${good.reduce((s,l)=>s+stockQty(l),0)} pieces to Stock?`))return;
+    let st=store.get("inv_cdot",[]);const log=[];
+    good.forEach(l=>{const it=st.find(k=>k.id===l.itemId);STOCK_SIZES.filter(z=>num(l.sizes[z])>0).forEach(z=>{const q=num(l.sizes[z]);st=st.map(k=>k.id===l.itemId?{...k,sizes:{...k.sizes,[z]:String(num((k.sizes||{})[z])+q)}}:k);log.push({id:uid(),date:todayStr(),kind:"restock",itemId:it.id,item:it.name,size:z,qty:q,cost:num(it.cost)*q,amount:0,paid:"",who:x.name,past:false});});});
+    store.set("inv_cdot",st);store.set("inv_cdot_log",[...log,...store.get("inv_cdot_log",[])]);
+    setRuns(rs=>rs.map(r=>r.id===x.id?{...r,stocked:true,stage:"Received"}:r));
+  };
+  return <div>
+    <div style={cdStats}><CdStat l="Active runs" v={live.length} sub={`${live.reduce((s,x)=>s+runPieces(x),0)} pieces coming`} bg={C.lgray}/><CdStat l="Late" v={late.length} sub="past the due date" bg={late.length?C.rose:C.mint}/><CdStat l="Still to pay" v={fmtK(owed)} sub="deposits and balances" bg={C.gold}/></div>
+    {make.length>0&&<Card style={{padding:16,marginBottom:16}}><div style={{fontWeight:700,marginBottom:6}}>Preorders to make</div>{make.map(t=><div key={t} style={{fontSize:13,lineHeight:1.6}}>{t}</div>)}</Card>}
+    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:16}}><Btn color={C.charcoal} onClick={()=>open()}>+ Add Run</Btn><span style={{fontSize:13,color:"#555",flex:"1 1 240px"}}>One run is one order with your production team.</span></div>
+    {!runs.length&&<CdEmpty>No production runs yet. Add one when you ask for a quote.</CdEmpty>}
+    <div style={cdCards}>{runs.map(x=>{const n=runPieces(x),total=num(x.deposit)+num(x.balance),isLate=late.includes(x);return <Card key={x.id} style={{padding:16}}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start"}}><div style={{fontWeight:700,fontSize:16,overflowWrap:"anywhere"}}>{x.name}</div><StatusTag status={x.stage} colors={RUN_COLORS}/></div>
+      <div style={{fontSize:13,color:"#555",lineHeight:1.6,margin:"6px 0 10px"}}>{x.maker&&<div>{x.maker}{x.contact&&`, ${x.contact}`}</div>}<div style={{color:isLate?"#B03030":"#555",fontWeight:isLate?700:400}}>{x.due?`${isLate?"Late, was due":"Due"} ${fmtDate(x.due)}`:"No due date"}</div><div>{n} pieces, {fmtMoney(total)}{n&&total?`, ${fmtMoney(total/n)} each`:""}</div><div>Deposit {x.depositPaid?"paid":num(x.deposit)?"not paid":"not set"}, balance {x.balancePaid?"paid":num(x.balance)?"not paid":"not set"}</div></div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><Btn sm outline color={C.charcoal} onClick={()=>open(x)}>Edit</Btn>{x.stocked?<span style={{fontSize:12,fontWeight:700,color:C.mintDeep,alignSelf:"center"}}>Added to stock</span>:n>0&&<Btn sm color={C.charcoal} onClick={()=>toStock(x)}>It Arrived, Add to Stock</Btn>}</div>
+    </Card>;})}</div>
+    {form&&<Modal open onClose={()=>setForm(null)} title={form.id?"Edit Run":"Add Run"} color={C.charcoal}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={cdTwo}><div><Lbl>Run name</Lbl><Inp value={form.name} onChange={F("name")} placeholder="e.g. Drop Two hoodies"/></div><div><Lbl>Stage</Lbl><Sel value={form.stage} onChange={v=>F("stage")(v||"Getting quotes")} options={RUN_STAGES}/></div></div>
+      <div style={cdTwo}><div><Lbl>Maker</Lbl><Inp value={form.maker} onChange={F("maker")}/></div><div><Lbl>Phone or email</Lbl><Inp value={form.contact} onChange={F("contact")}/></div></div>
+      <div style={cdTwo}><div><Lbl>Ordered</Lbl><Inp type="date" value={form.ordered} onChange={F("ordered")}/></div><div><Lbl>Due</Lbl><Inp type="date" value={form.due} onChange={F("due")}/></div></div>
+      <div style={cdTwo}><div><Lbl>Deposit ($)</Lbl><Inp type="number" value={form.deposit} onChange={F("deposit")}/></div><div><Lbl>Deposit paid on</Lbl><Inp type="date" value={form.depositPaid} onChange={F("depositPaid")}/></div></div>
+      <div style={cdTwo}><div><Lbl>Balance ($)</Lbl><Inp type="number" value={form.balance} onChange={F("balance")}/></div><div><Lbl>Balance paid on</Lbl><Inp type="date" value={form.balancePaid} onChange={F("balancePaid")}/></div></div>
+      <div style={{fontSize:12,color:"#555"}}>Paid dates add the expense to Money for you.</div>
+      <div><Lbl>What's being made</Lbl>{!items.length&&<div style={{fontSize:13,color:"#B03030",marginBottom:8}}>Add your items in Stock first, then pick them here.</div>}
+        {form.lines.map(l=><div key={l.id} style={{background:"#F6F6F6",borderRadius:10,padding:10,marginBottom:8}}><div style={{display:"flex",gap:8,marginBottom:8}}><Sel value={l.itemId} onChange={v=>setForm(f=>({...f,lines:f.lines.map(y=>y.id===l.id?{...y,itemId:v}:y)}))} options={items.map(k=>({v:k.id,l:k.name}))}/><button aria-label="Remove item" onClick={()=>setForm(f=>({...f,lines:f.lines.filter(y=>y.id!==l.id)}))} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#777"}}>×</button></div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(4,minmax(0,1fr))",gap:8}}>{STOCK_SIZES.map(z=><label key={z} style={{fontSize:12,fontWeight:700}}>{z}<Inp type="number" value={(l.sizes||{})[z]||""} onChange={v=>setForm(f=>({...f,lines:f.lines.map(y=>y.id===l.id?{...y,sizes:{...y.sizes,[z]:v}}:y)}))} placeholder="0" style={{padding:"7px 8px"}}/></label>)}</div></div>)}
+        <Btn sm outline color={C.charcoal} onClick={()=>setForm(f=>({...f,lines:[...f.lines,line()]}))}>+ Item</Btn></div>
+      <div><Lbl>Notes</Lbl><Txta value={form.notes} onChange={F("notes")} rows={2} placeholder="Fabric, print, problems to fix next time"/></div>
+      <CdFoot err={err} onDel={form.id?del:null} onCancel={()=>setForm(null)} onSave={save}/>
+    </div></Modal>}
+  </div>;
+}
+
+// ORDERS: every sale marked Needs shipping or Preorder waits here until it's handed over.
+function CdotOrders(){
+  const [log,setLog]=useSaved("inv_cdot_log");
+  const [months,setMonths]=useSaved("cdot_shop");
+  const [form,setForm]=useState(null),[err,setErr]=useState("");
+  const orders=log.filter(e=>e.kind==="sold"&&(e.get==="ship"||e.get==="pre")),todo=orders.filter(e=>!e.sent).slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")),done=orders.filter(e=>e.sent).slice().sort((a,b)=>(b.sentDate||"").localeCompare(a.sentDate||""));
+  const custs=store.get("cdot_customers",[]);
+  const send=(e,how)=>{
+    if(e.get==="pre"){const st=store.get("inv_cdot",[]),it=st.find(k=>k.id===e.itemId),have=num(((it||{}).sizes||{})[e.size]);
+      if(!it||have<e.qty)return window.alert(`You have ${have} of ${e.item} in ${e.size}. Add the finished pieces to Stock first.`);
+      store.set("inv_cdot",st.map(k=>k.id===e.itemId?{...k,sizes:{...k.sizes,[e.size]:String(have-e.qty)}}:k));}
+    let tracking="";if(how==="Shipped")tracking=(window.prompt("Tracking number? You can leave this blank.","")||"").trim();
+    setLog(l=>l.map(x=>x.id===e.id?{...x,sent:true,sentHow:how,sentDate:todayStr(),tracking}:x));
+  };
+  const back=e=>{if(!window.confirm("Move this back to waiting?"))return;if(e.get==="pre"){const st=store.get("inv_cdot",[]);store.set("inv_cdot",st.map(k=>k.id===e.itemId?{...k,sizes:{...k.sizes,[e.size]:String(num((k.sizes||{})[e.size])+e.qty)}}:k));}setLog(l=>l.map(x=>x.id===e.id?{...x,sent:false,sentHow:"",sentDate:"",tracking:""}:x));};
+  const saveMonth=()=>{if(!form.month)return setErr("Pick the month.");if(num(form.orders)>num(form.visits))return setErr("Orders can't be higher than visits.");setMonths(ms=>[{...form,id:form.id||form.month},...ms.filter(m=>m.month!==form.month&&m.id!==form.id)]);setForm(null);};
+  const F=k=>v=>setForm(f=>({...f,[k]:v})),rate=m=>num(m.visits)?`${(num(m.orders)/num(m.visits)*100).toFixed(1)}%`:"0%";
+  const row=e=>{const c=custs.find(c=>c.id===e.custId);return <div style={{minWidth:0}}><div style={{fontWeight:700,fontSize:14,overflowWrap:"anywhere"}}>{e.item} ({e.size}) x{e.qty}</div><div style={{fontSize:12,color:"#555",lineHeight:1.5,overflowWrap:"anywhere"}}>{[(c||{}).name||e.who||"No customer added",(c||{}).contact].filter(Boolean).join(", ")}<br/>{e.sent?`${e.sentHow} ${fmtDate(e.sentDate)}${e.tracking?`, ${e.tracking}`:""}`:`${e.get==="pre"?"Preordered":"Ordered"} ${fmtDate(e.date)}`}</div></div>;};
+  return <div>
+    <div style={cdStats}><CdStat l="Ready to ship" v={todo.filter(e=>e.get==="ship").length} sub="waiting on you" bg={todo.some(e=>e.get==="ship")?C.rose:C.mint}/><CdStat l="Preorders" v={todo.filter(e=>e.get==="pre").reduce((s,e)=>s+e.qty,0)} sub="pieces to make" bg={C.gold}/><CdStat l="Handed over" v={done.length} sub="shipped or picked up" bg={C.lgray}/></div>
+    <div style={{fontSize:13,color:"#555",marginBottom:14,lineHeight:1.5}}>Orders from cdotonline.com don't come in on their own. When one lands, go to Stock, tap Record Sale, and choose Needs shipping or Preorder.</div>
+    {!todo.length&&<CdEmpty>Nothing waiting to go out.</CdEmpty>}
+    <div style={cdCards}>{todo.map(e=><Card key={e.id} style={{padding:14}}>{row(e)}<div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}><Btn sm color={C.charcoal} onClick={()=>send(e,"Shipped")}>Shipped</Btn><Btn sm outline color={C.charcoal} onClick={()=>send(e,"Picked up")}>Picked Up</Btn></div></Card>)}</div>
+    {done.length>0&&<details style={{marginTop:16}}><summary style={{cursor:"pointer",fontWeight:700,fontSize:14,textDecoration:"underline"}}>Show {done.length} finished</summary><div style={{...cdCards,marginTop:10}}>{done.map(e=><Card key={e.id} style={{padding:14}}>{row(e)}<button onClick={()=>back(e)} style={{background:"none",border:"none",padding:"8px 0 0",color:"#B03030",fontSize:12,fontWeight:700,cursor:"pointer"}}>Move back</button></Card>)}</div></details>}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",margin:"26px 0 10px"}}><div style={{fontWeight:700,fontSize:16}}>Website numbers</div><Btn sm color={C.charcoal} onClick={()=>{setErr("");setForm({id:"",month:todayStr().slice(0,7),visits:"",orders:"",emails:""});}}>+ Add Month</Btn></div>
+    {!months.length&&<div style={{fontSize:13,color:"#666"}}>Once a month, copy your visits and orders from Squarespace Analytics.</div>}
+    {months.slice().sort((a,b)=>b.month.localeCompare(a.month)).map(m=><button key={m.id} onClick={()=>{setErr("");setForm({...m});}} style={{display:"grid",gridTemplateColumns:"repeat(5,minmax(0,1fr))",gap:6,width:"100%",textAlign:"left",background:C.white,border:`1px solid ${C.lgray}`,borderRadius:10,padding:"10px 12px",marginBottom:6,cursor:"pointer",fontFamily:"inherit",fontSize:13,color:C.charcoal}}>{[["Month",m.month],["Visits",num(m.visits)],["Orders",num(m.orders)],["Bought",rate(m)],["Emails",num(m.emails)]].map(([l,v])=><span key={l}><span style={{fontSize:11,color:"#666"}}>{l}</span><br/><b>{v}</b></span>)}</button>)}
+    {form&&<Modal open onClose={()=>setForm(null)} title="Website Numbers" color={C.charcoal}><div style={{display:"flex",flexDirection:"column",gap:14}}><div style={cdTwo}><div><Lbl>Month</Lbl><Inp type="month" value={form.month} onChange={F("month")}/></div><div><Lbl>Site visits</Lbl><Inp type="number" value={form.visits} onChange={F("visits")}/></div></div><div style={cdTwo}><div><Lbl>Online orders</Lbl><Inp type="number" value={form.orders} onChange={F("orders")}/></div><div><Lbl>Emails on the list</Lbl><Inp type="number" value={form.emails} onChange={F("emails")}/></div></div><CdFoot err={err} onDel={form.id?()=>{setMonths(ms=>ms.filter(m=>m.id!==form.id));setForm(null);}:null} onCancel={()=>setForm(null)} onSave={saveMonth}/></div></Modal>}
+  </div>;
+}
+
+// CUSTOMERS: spending and sizes come from recorded sales.
+const CUST_SOURCES=["Gallery visit","Instagram","TikTok","Website","Friend","Event","Other"];
+function CdotCustomers(){
+  const [list,setList]=useSaved("cdot_customers");
+  const [form,setForm]=useState(null),[err,setErr]=useState(""),[find,setFind]=useState(""),[show,setShow]=useState(""),[copied,setCopied]=useState("");
+  const sold=cdSold();
+  const full=list.map(c=>{const b=sold.filter(e=>e.custId===c.id);return{...c,buys:b,spent:b.reduce((s,e)=>s+num(e.amount),0),pieces:b.reduce((s,e)=>s+num(e.qty),0),days:new Set(b.map(e=>e.date)).size,last:b.map(e=>e.date).sort().pop()||""};});
+  const due=c=>c.nextDate&&c.nextDate<=todayStr(),repeat=full.filter(c=>c.days>1),okd=full.filter(c=>c.emailOk&&/@/.test(c.contact));
+  const seen=full.filter(c=>(!show||(show==="repeat"?c.days>1:show==="due"?due(c):show==="none"?!c.buys.length:c.emailOk))&&(!find||`${c.name} ${c.contact} ${c.notes}`.toLowerCase().includes(find.toLowerCase()))).sort((a,b)=>b.spent-a.spent||a.name.localeCompare(b.name));
+  const F=k=>v=>setForm(f=>({...f,[k]:v}));
+  const open=c=>{setErr("");setForm(c?{id:c.id,name:c.name,contact:c.contact||"",size:c.size||"",source:c.source||"",emailOk:!!c.emailOk,nextStep:c.nextStep||"",nextDate:c.nextDate||"",notes:c.notes||"",added:c.added}:{id:"",name:"",contact:"",size:"",source:"",emailOk:false,nextStep:"",nextDate:"",notes:""});};
+  const save=()=>{const nm=form.name.trim();if(!nm)return setErr("Add a name.");if(list.some(c=>c.id!==form.id&&c.name.toLowerCase()===nm.toLowerCase()))return setErr("You already have a customer with that name.");if(form.emailOk&&!/@/.test(form.contact))return setErr("Add their email first.");if(form.id)setList(l=>l.map(c=>c.id===form.id?{...c,...form,name:nm}:c));else setList(l=>[{...form,name:nm,id:uid(),added:todayStr()},...l]);setForm(null);};
+  const del=()=>{if(!window.confirm("Delete this customer? Their sales stay in your history."))return;setList(l=>l.filter(c=>c.id!==form.id));setForm(null);};
+  const copy=()=>navigator.clipboard.writeText(okd.map(c=>c.contact).join(", ")).then(()=>setCopied(`Copied ${okd.length}.`)).catch(()=>setCopied("Couldn't copy. Try again."));
+  return <div>
+    <div style={cdStats}><CdStat l="Customers" v={list.length} sub={`${full.filter(c=>c.buys.length).length} have bought`} bg={C.lgray}/><CdStat l="Came back" v={repeat.length} sub="bought on 2 or more days" bg={C.mint}/><CdStat l="Follow up" v={full.filter(due).length} sub="due today or earlier" bg={full.some(due)?C.rose:C.mint}/><CdStat l="Said yes to emails" v={okd.length} sub="okay to add to your list" bg={C.gold}/></div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16,alignItems:"center"}}><Btn color={C.charcoal} onClick={()=>open()}>+ Add Customer</Btn><Inp value={find} onChange={setFind} placeholder="Search" style={{width:150}}/><Sel value={show} onChange={setShow} options={[{v:"",l:"Everyone"},{v:"repeat",l:"Came back"},{v:"due",l:"Follow up due"},{v:"email",l:"Said yes to emails"},{v:"none",l:"Hasn't bought"}]} style={{width:170}}/>{okd.length>0&&<Btn sm outline color={C.charcoal} onClick={copy}>Copy Emails</Btn>}<span role="status" style={{fontSize:12,fontWeight:700}}>{copied}</span></div>
+    {!seen.length&&<CdEmpty>{list.length?"Nobody matches that.":"No customers yet. Anyone you name on a sale shows up here."}</CdEmpty>}
+    <div style={cdCards}>{seen.map(c=><Card key={c.id} style={{padding:16,cursor:"pointer"}} onClick={()=>open(c)}><div style={{display:"flex",justifyContent:"space-between",gap:10}}><b style={{fontSize:15,overflowWrap:"anywhere"}}>{c.name}</b><b>{fmtK(c.spent)}</b></div><div style={{fontSize:13,color:"#555",lineHeight:1.55,marginTop:4,overflowWrap:"anywhere"}}>{c.contact&&<div>{c.contact}</div>}<div>{c.pieces?`${c.pieces} piece${c.pieces===1?"":"s"}, last on ${fmtDate(c.last)}`:"Hasn't bought yet"}{c.size&&`, wears ${c.size}`}</div>{c.nextStep&&<div style={{color:due(c)?"#B03030":"#555",fontWeight:due(c)?700:400}}>Next: {c.nextStep}{c.nextDate&&`, ${fmtDate(c.nextDate)}`}</div>}</div></Card>)}</div>
+    {form&&<Modal open onClose={()=>setForm(null)} title={form.id?"Edit Customer":"Add Customer"} color={C.charcoal}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={cdTwo}><div><Lbl>Name</Lbl><Inp value={form.name} onChange={F("name")}/></div><div><Lbl>Email or handle</Lbl><Inp value={form.contact} onChange={F("contact")}/></div></div>
+      <div style={cdTwo}><div><Lbl>Size</Lbl><Sel value={form.size} onChange={F("size")} options={STOCK_SIZES}/></div><div><Lbl>How they found you</Lbl><Sel value={form.source} onChange={F("source")} options={CUST_SOURCES}/></div></div>
+      <label style={{display:"flex",gap:9,alignItems:"flex-start",fontSize:13}}><input type="checkbox" checked={form.emailOk} onChange={e=>F("emailOk")(e.target.checked)} style={{marginTop:3}}/>They said yes to C DOT emails</label>
+      <div style={cdTwo}><div><Lbl>Next step</Lbl><Inp value={form.nextStep} onChange={F("nextStep")} placeholder="e.g. text about Drop Two"/></div><div><Lbl>By</Lbl><Inp type="date" value={form.nextDate} onChange={F("nextDate")}/></div></div>
+      <div><Lbl>Notes</Lbl><Txta value={form.notes} onChange={F("notes")} rows={2} placeholder="What they liked or asked for"/></div>
+      {form.id&&full.find(c=>c.id===form.id).buys.map(e=><div key={e.id} style={{fontSize:13,borderTop:`1px solid ${C.lgray}`,paddingTop:7}}>{fmtDate(e.date)}: {e.item} ({e.size}) x{e.qty}, {fmtMoney(e.amount)}</div>)}
+      <CdFoot err={err} onDel={form.id?del:null} onCancel={()=>setForm(null)} onSave={save}/>
+    </div></Modal>}
+  </div>;
+}
+
+// CAMPAIGNS: orders and sales come from the campaign you pick on each sale.
+const CAMP_CHANNELS=["Instagram","TikTok","Email","Text","Paid ads","Influencer","Event","Press","Other"],CAMP_STATUSES=["Planning","Live","Finished"];
+function CdotCampaigns(){
+  const [list,setList]=useSaved("cdot_campaigns");
+  const [form,setForm]=useState(null),[err,setErr]=useState("");
+  const sold=cdSold(),calc=c=>{const b=sold.filter(e=>e.campaign===c.id),sales=b.reduce((s,e)=>s+num(e.amount),0),cost=b.reduce((s,e)=>s+num(e.cost),0),spend=num(c.spend);return{n:b.length,sales,spend,left:sales-cost-spend,per:b.length?spend/b.length:null};};
+  const all=list.map(c=>({...c,m:calc(c)})),spend=all.reduce((s,c)=>s+c.m.spend,0),sales=all.reduce((s,c)=>s+c.m.sales,0);
+  const F=k=>v=>setForm(f=>({...f,[k]:v}));
+  const open=c=>{setErr("");if(c){const{m,...x}=c;setForm(x);}else setForm({id:"",name:"",channel:"Instagram",status:"Planning",start:"",end:"",goal:"",message:"",budget:"",spend:"",reach:"",clicks:"",emails:"",learned:""});};
+  const save=()=>{if(!form.name.trim())return setErr("Name the campaign.");if(form.start&&form.end&&form.end<form.start)return setErr("The end date is before the start date.");if(form.id)setList(l=>l.map(c=>c.id===form.id?form:c));else setList(l=>[{...form,id:uid()},...l]);setForm(null);};
+  const del=()=>{if(!window.confirm("Delete this campaign? Its sales stay in your history."))return;setList(l=>l.filter(c=>c.id!==form.id));setForm(null);};
+  return <div>
+    <div style={cdStats}><CdStat l="Live now" v={list.filter(c=>c.status==="Live").length} sub={`${list.filter(c=>c.status==="Planning").length} being planned`} bg={C.lgray}/><CdStat l="Spent" v={fmtK(spend)} sub="all campaigns" bg={C.rose}/><CdStat l="Sales from campaigns" v={fmtK(sales)} sub={spend?`${fmtMoney(sales/spend)} for every $1 spent`:"no spending yet"} bg={C.gold}/></div>
+    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:16}}><Btn color={C.charcoal} onClick={()=>open()}>+ Add Campaign</Btn><span style={{fontSize:13,color:"#555",flex:"1 1 240px"}}>Pick the campaign when you record a sale and its results fill in here.</span></div>
+    {!list.length&&<CdEmpty>No campaigns yet. Your next preorder is a good first one.</CdEmpty>}
+    <div style={cdCards}>{all.map(c=><Card key={c.id} style={{padding:16,cursor:"pointer"}} onClick={()=>open(c)}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start"}}><b style={{fontSize:16,overflowWrap:"anywhere"}}>{c.name}</b><StatusTag status={c.status} colors={{Planning:C.yellow,Live:C.pink,Finished:C.mint}}/></div>
+      <div style={{fontSize:13,color:"#555",margin:"4px 0 10px",overflowWrap:"anywhere"}}>{c.channel}{c.start&&`, ${fmtDate(c.start)}`}{c.end&&` to ${fmtDate(c.end)}`}{c.goal&&<div>Goal: {c.goal}</div>}</div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:8,fontSize:12,color:"#555"}}>{[["Orders",c.m.n],["Sales",fmtK(c.m.sales)],["Left after costs",money0(c.m.left)],["Spent",fmtK(c.m.spend)],["Cost per order",c.m.per===null?"None yet":fmtMoney(c.m.per)],["New emails",num(c.emails)]].map(([l,v])=><div key={l}>{l}<br/><b style={{fontSize:14,color:C.charcoal}}>{v}</b></div>)}</div>
+      {num(c.budget)>0&&c.m.spend>num(c.budget)&&<div style={{fontSize:12,fontWeight:700,color:"#B03030",marginTop:10}}>{fmtMoney(c.m.spend-num(c.budget))} over budget</div>}
+    </Card>)}</div>
+    {form&&<Modal open onClose={()=>setForm(null)} title={form.id?"Edit Campaign":"Add Campaign"} color={C.charcoal}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div><Lbl>Campaign name</Lbl><Inp value={form.name} onChange={F("name")} placeholder="e.g. Drop Two preorder"/></div>
+      <div style={cdTwo}><div><Lbl>Main channel</Lbl><Sel value={form.channel} onChange={v=>F("channel")(v||"Other")} options={CAMP_CHANNELS}/></div><div><Lbl>Status</Lbl><Sel value={form.status} onChange={v=>F("status")(v||"Planning")} options={CAMP_STATUSES}/></div></div>
+      <div style={cdTwo}><div><Lbl>Starts</Lbl><Inp type="date" value={form.start} onChange={F("start")}/></div><div><Lbl>Ends</Lbl><Inp type="date" value={form.end} onChange={F("end")}/></div></div>
+      <div><Lbl>Goal</Lbl><Inp value={form.goal} onChange={F("goal")} placeholder="e.g. 100 new emails"/></div>
+      <div><Lbl>The message</Lbl><Txta value={form.message} onChange={F("message")} rows={2} placeholder="The one thing people should remember"/></div>
+      <div style={cdTwo}>{[["budget","Budget ($)"],["spend","Spent so far ($)"],["reach","People reached"],["clicks","Link clicks"],["emails","New emails"]].map(([k,l])=><div key={k}><Lbl>{l}</Lbl><Inp type="number" value={form[k]} onChange={F(k)}/></div>)}</div>
+      <div><Lbl>What I learned</Lbl><Txta value={form.learned} onChange={F("learned")} rows={2}/></div>
+      <CdFoot err={err} onDel={form.id?del:null} onCancel={()=>setForm(null)} onSave={save}/>
+    </div></Modal>}
+  </div>;
+}
+
+// The grid uses the same posts as Content Calendar (Instagram posts in the C DOT. pillar). Each photo is saved on its own so edits sync fast.
+const IG_TYPES=["Photo","Carousel","Reel"];
+const IG_NUMS=[["reach","Accounts reached"],["likes","Likes"],["saves","Saves"],["shares","Shares"],["follows","New follows"]];
+function CdotGrid(){
+  const isIG=p=>p.platform==="IG"&&p.pillar==="C DOT.";
+  const [posts,setPosts]=useState(()=>store.get("content_posts",[]));
+  const [pics,setPics]=useState(()=>{const o={};store.get("content_posts",[]).filter(isIG).forEach(p=>{const v=store.get("igphoto_"+p.id,"");if(v)o[p.id]=v;});return o;});
+  const [form,setForm]=useState(null);
+  const [swap,setSwap]=useState(null); // null: off, "": pick first, id: pick second
+  const [msg,setMsg]=useState("");
+  const [busy,setBusy]=useState(false);
+  const first=useRef(true);
+  useEffect(()=>{if(first.current){first.current=false;return;}store.set("content_posts",posts);},[posts]);
+  // Newest first, the way a profile shows it. Undated ideas sit on top.
+  const mine=posts.filter(isIG).slice().sort((a,b)=>(b.postDate||"9999").localeCompare(a.postDate||"9999"));
+  const posted=mine.filter(p=>p.status==="Posted"),tracked=posted.filter(p=>num(p.reach)>0);
+  const month=todayStr().slice(0,7),avg=l=>l.length?Math.round(l.reduce((s,p)=>s+num(p.reach),0)/l.length):0,big=v=>Math.round(v).toLocaleString("en-US");
+  const best=tracked.slice().sort((a,b)=>num(b.reach)-num(a.reach))[0];
+  const byType=IG_TYPES.map(t=>[t,tracked.filter(p=>(p.igType||"Photo")===t)]).filter(x=>x[1].length).map(([t,l])=>[t,avg(l),l.length]).sort((a,b)=>b[1]-a[1]);
+  const recent=tracked.slice(0,8),top=Math.max(1,...recent.map(p=>num(p.reach)));
+  const photoIds=mine.filter(p=>pics[p.id]).map(p=>p.id),old=posted.filter(p=>pics[p.id]).slice(30);
+  const open=p=>{setMsg("");setForm(p?{igType:"Photo",...p,pic:pics[p.id]||""}:{id:"",title:"",platform:"IG",pillar:"C DOT.",status:"Idea",caption:"",postDate:"",notes:"",igType:"Photo",pic:""});};
+  const savePic=(id,v)=>{store.set("igphoto_"+id,v);if(v&&store.get("igphoto_"+id,"")!==v)return false;setPics(o=>({...o,[id]:v}));return true;};
+  const pick=async e=>{const f=e.target.files&&e.target.files[0];if(!f)return;setBusy(true);setMsg("");try{const pic=await resizeImage(f,360);setForm(x=>x&&({...x,pic}));}catch(x){setMsg("That photo couldn't be read. Try a JPG or PNG.");}setBusy(false);};
+  const save=()=>{
+    if(!form.title.trim())return setMsg("Give the post a short name.");
+    if(form.status==="Posted"&&!form.postDate)return setMsg("Add the date you posted it.");
+    const {pic,...rec}=form,id=form.id||uid();
+    if(pic!==(pics[id]||"")&&!savePic(id,pic))return setMsg("This device is out of space for photos. Clear some old ones and try again.");
+    if(form.id)setPosts(ps=>ps.map(p=>p.id===id?{...p,...rec}:p));else setPosts(ps=>[...ps,{...rec,id,created:todayStr()}]);
+    setForm(null);
+  };
+  const del=()=>{if(!window.confirm("Delete this post? It comes off your Content Calendar too."))return;if(pics[form.id])savePic(form.id,"");setPosts(ps=>ps.filter(p=>p.id!==form.id));setForm(null);};
+  const tap=p=>{
+    if(swap===null)return open(p);
+    if(p.status==="Posted")return setMsg("Posts that are already up can't move.");
+    setMsg("");if(!swap)return setSwap(p.id);if(swap===p.id)return setSwap("");
+    setPosts(ps=>{const a=ps.findIndex(x=>x.id===swap),b=ps.findIndex(x=>x.id===p.id),n=ps.slice();n[a]={...ps[b],postDate:ps[a].postDate};n[b]={...ps[a],postDate:ps[b].postDate};return n;});
+    setSwap("");
+  };
+  const clearOld=()=>{if(!window.confirm(`Clear ${old.length} older photo${old.length===1?"":"s"}? The posts and their numbers stay.`))return;old.forEach(p=>savePic(p.id,""));};
+  const F=k=>v=>setForm(f=>({...f,[k]:v})),two={display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12};
+  const stat=(l,v,sub,bg)=><div key={l} style={{background:bg,borderRadius:12,padding:"12px 14px"}}><div style={{fontSize:12,fontWeight:700}}>{l}</div><div style={{fontFamily:"'Barlow Condensed',sans-serif",fontWeight:900,fontSize:26}}>{v}</div><div style={{fontSize:12,color:"#555"}}>{sub}</div></div>;
+  return <div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(135px,1fr))",gap:10,marginBottom:18}}>
+      {stat("Reach this month",big(tracked.filter(p=>(p.postDate||"").startsWith(month)).reduce((s,p)=>s+num(p.reach),0)),"added up across posts",C.gold)}
+      {stat("Average reach",tracked.length?big(avg(tracked)):"0",`per post, ${tracked.length} tracked`,C.lgray)}
+      {stat("Planned",mine.length-posted.length,"not posted yet",C.lav)}
+      {stat("Need numbers",posted.length-tracked.length,"posted, reach not added",posted.length-tracked.length?C.rose:C.mint)}
+    </div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10}}><Btn color={C.charcoal} onClick={()=>open()}>+ Add Post</Btn>{mine.length>1&&<Btn outline={swap===null} color={C.charcoal} onClick={()=>{setSwap(swap===null?"":null);setMsg("");}}>{swap===null?"Rearrange":"Done"}</Btn>}{old.length>0&&<Btn outline color={C.gray} onClick={clearOld}>Clear Old Photos</Btn>}</div>
+    <div role="status" style={{fontSize:13,fontWeight:600,minHeight:20,marginBottom:6}}>{!form&&msg?msg:swap===null?"":swap?"Now tap the post to trade places with it.":"Tap a planned post to move it. Their dates trade too."}</div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(300px,100%),1fr))",gap:22,alignItems:"start"}}>
+      <div style={{maxWidth:470,width:"100%"}}>
+        {!mine.length&&<div style={{border:`2px dashed ${C.lgray}`,borderRadius:12,padding:36,textAlign:"center",fontSize:14,color:"#666"}}>Your grid starts here. Add your last few posts first, then plan what goes above them.</div>}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:3}}>{mine.map(p=>{const up=p.status==="Posted",img=pics[p.id];return <button key={p.id} onClick={()=>tap(p)} aria-label={`${p.title}, ${p.status}`} style={{position:"relative",aspectRatio:"3 / 4",padding:0,border:"none",cursor:"pointer",overflow:"hidden",background:C.charcoal,outline:swap===p.id?`4px solid ${C.pinkDeep}`:"none",outlineOffset:-4,opacity:swap!==null&&up?0.35:1,fontFamily:"inherit"}}>
+          {img?<img src={img} alt="" style={{width:"100%",height:"100%",objectFit:"cover",display:"block"}}/>:<span style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center",padding:8,color:"#fff",fontSize:12,fontWeight:700,overflowWrap:"anywhere",lineHeight:1.3}}>{p.title}</span>}
+          <span style={{position:"absolute",left:4,bottom:4,background:up?C.charcoal:"#fff",color:up?"#fff":C.charcoal,borderRadius:6,padding:"2px 6px",fontSize:11,fontWeight:700}}>{up?(num(p.reach)?`${big(num(p.reach))} reach`:"Add reach"):p.postDate?new Date(p.postDate+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric"}):p.status}</span>
+        </button>;})}</div>
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <Card style={{padding:16}}><div style={{fontWeight:700,fontSize:15,marginBottom:10}}>What's reaching people</div>
+          {!tracked.length?<div style={{fontSize:13,color:"#666",lineHeight:1.5}}>Mark a post as Posted and add its reach. Your best posts and formats show up here.</div>:<div>
+            {recent.map(p=><div key={p.id} style={{marginBottom:9}}><div style={{display:"flex",justifyContent:"space-between",gap:10,fontSize:12,marginBottom:3}}><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.title}</span><b>{big(num(p.reach))}</b></div><div style={{height:8,background:C.lgray,borderRadius:4}}><div style={{width:`${num(p.reach)/top*100}%`,height:"100%",borderRadius:4,background:p.id===best.id?C.pinkDeep:C.charcoal}}/></div></div>)}
+            <div style={{fontSize:13,lineHeight:1.6,marginTop:12,overflowWrap:"anywhere"}}><b>Best post:</b> {best.title} ({big(num(best.reach))})<br/><b>Average by format:</b> {byType.map(([t,a,c])=>`${t} ${big(a)} (${c})`).join(", ")}</div>
+          </div>}
+        </Card>
+        <div style={{fontSize:12,color:"#555",lineHeight:1.55}}>These posts show in Content Calendar too. Instagram numbers don't come in on their own. Open a post on Instagram, tap View insights, and copy the numbers here about a week after posting.</div>
+      </div>
+    </div>
+    {form&&<Modal open onClose={()=>setForm(null)} title={form.id?"Edit Post":"Add Post"} color={C.charcoal}><div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"flex",gap:14,alignItems:"center"}}>{form.pic?<img src={form.pic} alt="" style={{width:84,height:112,objectFit:"cover",borderRadius:8,flexShrink:0}}/>:<div style={{width:84,height:112,borderRadius:8,background:C.lgray,flexShrink:0}}/>}<div style={{minWidth:0}}><Lbl>Photo or cover</Lbl><input type="file" accept="image/*" onChange={pick} style={{fontSize:12,maxWidth:"100%"}}/>{busy&&<div style={{fontSize:12}}>Processing photo…</div>}{form.pic&&<button onClick={()=>F("pic")("")} style={{display:"block",marginTop:8,background:"none",border:"none",padding:0,color:"#B03030",fontSize:12,fontWeight:700,cursor:"pointer"}}>Remove photo</button>}</div></div>
+      <div><Lbl>Post name</Lbl><Inp value={form.title} onChange={F("title")} placeholder="e.g. Concrete hoodie close-up"/></div>
+      <div style={two}><div><Lbl>Format</Lbl><Sel value={form.igType} onChange={v=>F("igType")(v||"Photo")} options={IG_TYPES}/></div><div><Lbl>Status</Lbl><Sel value={form.status} onChange={v=>F("status")(v||"Idea")} options={CONTENT_STATUSES}/></div></div>
+      <div><Lbl>{form.status==="Posted"?"Date posted":"Post date (optional)"}</Lbl><Inp type="date" value={form.postDate} onChange={F("postDate")}/></div>
+      <div><Lbl>Caption</Lbl><Txta value={form.caption} onChange={F("caption")} rows={3}/></div>
+      {form.status==="Posted"&&<div style={{background:"#F6F6F6",borderRadius:10,padding:12}}><div style={{fontWeight:700,fontSize:14,marginBottom:8}}>Results</div><div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:10}}>{IG_NUMS.map(([k,l])=><label key={k} style={{fontSize:12,fontWeight:700}}>{l}<Inp type="number" value={form[k]||""} onChange={F(k)} placeholder="0" style={{marginTop:3}}/></label>)}</div></div>}
+      <div style={{fontSize:12,color:"#B03030",fontWeight:700,minHeight:18}}>{msg}</div>
+      <div style={{display:"flex",gap:10,justifyContent:"space-between",flexWrap:"wrap"}}><div>{form.id&&<Btn outline sm color="#D06060" onClick={del}>Delete</Btn>}</div><div style={{display:"flex",gap:10}}><Btn outline sm color={C.gray} onClick={()=>setForm(null)}>Cancel</Btn><Btn color={C.charcoal} onClick={()=>!busy&&save()}>Save Post</Btn></div></div>
+    </div></Modal>}
   </div>;
 }
 
@@ -2304,7 +2708,7 @@ function ContentTab(){
     else setPosts(ps=>[...ps,{...form,id:uid(),created:todayStr()}]);
     setModal(false);
   };
-  const del=id=>setPosts(ps=>ps.filter(p=>p.id!==id));
+  const del=id=>{setPosts(ps=>ps.filter(p=>p.id!==id));if(store.get("igphoto_"+id,""))store.set("igphoto_"+id,"");};
   const quickStatus=(id,status)=>setPosts(ps=>ps.map(p=>p.id===id?{...p,status}:p));
 
   const filtered=posts.filter(p=>{
@@ -2665,7 +3069,8 @@ function App(){
       case"tasks":return<TasksTab tasks={tasks} setTasks={setTasks} projects={projects} goToTab={setActiveTab}/>;
       case"projects":return<ProjectsTab projects={projects} setProjects={setProjects}/>;
       case"money":return<MoneyTab/>;
-      case"inventory":return<InventoryTab/>;
+      case"inventory":return<InventoryTab key="inv"/>;
+      case"cdot":return<CdotTab/>;
       case"collectors":return<CollectorsTab/>;
       case"artists":return<ArtistsTab/>;
       case"reset":return<ResetTab/>;
